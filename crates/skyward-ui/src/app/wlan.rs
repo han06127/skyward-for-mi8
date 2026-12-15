@@ -18,7 +18,7 @@ pub struct AskedJoin {
 /// A network being added by hand, as its page shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Adding {
-    pub name: Line,
+    pub name: String,
     pub security: Security,
     /// What the keyboard types into.
     pub field: Field,

@@ -59,18 +59,6 @@ pub struct State {
     pub wipe: [bool; WIPES.len()],
     /// Wiping internal storage leaves the backups kept in it.
     pub keep_backups: bool,
-    /// What the factory reset page has chosen to leave of internal
-    /// storage; nothing is chosen until the user chooses.
-    pub reset_keep: Option<Keep>,
-    /// A factory reset that keeps files leaves the second system too.
-    pub keep_systems: bool,
-    /// The update that holds a factory reset back, where one does.
-    pub reset_hold: Option<Hold>,
-    /// A factory reset that keeps files stopped once files had gone, and
-    /// is still to be gone on with.
-    pub reset_unfinished: bool,
-    /// What the wipe pages know of the data partition.
-    pub sizes: Sizes,
     /// What the recovery started without, in the order the home page tells
     /// of it.
     pub missing: Vec<Missing>,
@@ -161,7 +149,7 @@ pub struct State {
     /// over.
     pub turned_down: Option<TurnedDown>,
     /// What is typed in the search field.
-    pub search: Line,
+    pub search: String,
     /// The on-screen keyboard's layer.
     pub layer: Layer,
     /// The keys of the on-screen keyboard fingers hold down, and the choice
@@ -194,7 +182,7 @@ pub struct State {
     pub clip: Option<Clip>,
     /// What is typed as an entry's new name, or as the name of a folder or
     /// a file to make.
-    pub new_name: Line,
+    pub new_name: String,
     /// The text file the editor page shows, as typed so far.
     pub editor: Option<Editor>,
     /// The text last cut or copied in the editor, kept to put in again
@@ -249,7 +237,7 @@ pub struct State {
     pub adding: Option<Adding>,
     /// The password typed on the password page or the page that adds a
     /// network, and whether it shows.
-    pub password: Line,
+    pub password: String,
     pub show_password: bool,
     /// The phone maker's update server is known, and the update page asks
     /// it.
@@ -286,11 +274,6 @@ impl Default for State {
             reboot: 0,
             wipe: [false; WIPES.len()],
             keep_backups: true,
-            reset_keep: None,
-            keep_systems: true,
-            reset_hold: None,
-            reset_unfinished: false,
-            sizes: Sizes::default(),
             missing: Vec::new(),
             cache_partition: false,
             phone_logs: 0,
@@ -329,7 +312,7 @@ impl Default for State {
             data: Data::Closed,
             code: String::new(),
             turned_down: None,
-            search: Line::default(),
+            search: String::new(),
             layer: Layer::Letters,
             held: Vec::new(),
             files: Folder::new("/"),
@@ -343,7 +326,7 @@ impl Default for State {
             ticked: None,
             folder_menu: false,
             clip: None,
-            new_name: Line::default(),
+            new_name: String::new(),
             editor: None,
             text_clip: None,
             asking_delete: false,
@@ -363,7 +346,7 @@ impl Default for State {
             joining: None,
             details: None,
             adding: None,
-            password: Line::default(),
+            password: String::new(),
             show_password: false,
             update_server: false,
             check: Check::Idle,
@@ -388,48 +371,6 @@ impl State {
     /// and the wipe page's switch keeps them.
     pub fn keeps_backups(&self) -> bool {
         self.keep_backups && self.storage_backups().0 > 0
-    }
-
-    /// The second system, where the phone holds one.
-    pub fn second_system(&self) -> Option<&Other> {
-        match &self.systems {
-            Some(Ok(Overview { other: Some(other), .. })) => Some(other),
-            _ => None,
-        }
-    }
-
-    /// Whether a factory reset as the page has it set leaves the second
-    /// system: there is one, files are kept, and the switch keeps it.
-    pub fn keeps_systems(&self) -> bool {
-        self.keep_systems && self.second_system().is_some() && matches!(self.reset_keep, Some(Keep::Storage | Keep::Backups))
-    }
-
-    /// Why the factory reset the page has set does not start yet, where
-    /// anything stands in its way.
-    pub fn reset_waits(&self) -> Option<ResetWaits> {
-        match self.reset_keep {
-            None => Some(ResetWaits::Choice),
-            Some(_) if self.reset_hold.is_some() => Some(ResetWaits::Update),
-            Some(Keep::Storage | Keep::Backups) if !self.data.storage_open() => Some(ResetWaits::Decrypt),
-            Some(_) => None,
-        }
-    }
-
-    /// The bytes wiping what the wipe page has chosen frees, as far as
-    /// they are measured, and how many parts are chosen.
-    pub fn wipe_chosen(&self) -> (usize, u64) {
-        let chosen = WIPES.iter().zip(self.wipe).filter(|(_, on)| *on);
-        chosen.fold((0, 0), |(n, bytes), (&w, _)| (n + 1, bytes + self.wipe_size(w).unwrap_or(0)))
-    }
-
-    /// The bytes wiping `w` frees, once measured: of internal storage, all
-    /// but the backups that stay.
-    pub fn wipe_size(&self, w: Wipe) -> Option<u64> {
-        let bytes = self.sizes.of(w.part())?;
-        Some(match w {
-            Wipe::Media if self.keeps_backups() => bytes.saturating_sub(self.storage_backups().1),
-            _ => bytes,
-        })
     }
 
     /// The logs the page offers: the recovery's and the kernel's always,

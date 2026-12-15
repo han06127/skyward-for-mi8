@@ -13,7 +13,7 @@ impl App {
         Bar {
             clock,
             battery: battery.map(|b| (b.level, b.charging().then_some(if b.quick { Bolt::Quick } else { Bolt::Charging }))),
-            wlan: self.wlan_mark(),
+            wlan: None,
             data: match self.state.data {
                 Data::Erased => None,
                 Data::Open => Some(true),
@@ -507,6 +507,8 @@ impl App {
             let v = (scroll / range).clamp(0.0, 1.0);
             art.version.draw_scaled(out, 0.0, 0.0, 1.0 - 0.1 * v, t.hero.version, 1.0 - v);
             art.author.draw_scaled(out, 0.0, 0.0, 1.0 - 0.1 * v, t.hero.version, 1.0 - v);
+            art.author2.draw_scaled(out, 0.0, 0.0, 1.0 - 0.1 * v, t.hero.version, 1.0 - v);
+            art.author3.draw_scaled(out, 0.0, 0.0, 1.0 - 0.1 * v, t.hero.version, 1.0 - v);
             let l = ((scroll - range) / m.dp(ABOUT_LOGO_FADE_DP)).clamp(0.0, 1.0);
             glow::ink_wordmark(out, &field, &glow.look().ink, &art.wordmark, 1.0 - 0.1 * l, 1.0 - l, fade, dither);
         } else {
@@ -803,7 +805,6 @@ mod tests {
             Screen::Settings,
             Screen::Reboot,
             Screen::Wipe,
-            Screen::FactoryReset,
             Screen::Mount,
             Screen::Install,
             Screen::Choose(Place::Storage),

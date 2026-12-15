@@ -127,12 +127,9 @@ impl App {
         // Coming back to the list of backups looks for them again: one may
         // have been made, deleted or opened up to be read since. So does
         // coming back to the partitions after work on one, which may have
-        // changed what it holds. And so does coming back to a wipe page,
-        // from the decrypt page above all, which opens what is measured
-        // and the backups; the reset page has already looked for both.
+        // changed what it holds.
         match self.screen() {
             Screen::Restore => fx.push(self.find_backups()),
-            s @ (Screen::Wipe | Screen::FactoryReset) if left != Screen::FactoryReset => fx.extend(self.arrive_at(s)),
             Screen::Filesystem | Screen::Filesystems if left == Screen::PartWork => fx.push(Effect::ReadFilesystems),
             _ => {}
         }
@@ -363,13 +360,11 @@ impl App {
             Screen::Slot | Screen::Reboot => vec![Effect::ReadSlots],
             Screen::Systems => vec![Effect::ReadSystems],
             Screen::Restore => vec![self.find_backups()],
-            // The wipe pages tell what wiping takes of the backups kept in
-            // internal storage and of a second system, and how much each
-            // part holds.
-            Screen::Wipe | Screen::FactoryReset => {
+            // The wipe page tells what wiping takes of the backups kept in
+            // internal storage, and of a second system.
+            Screen::Wipe => {
                 let systems = self.state.dual_boot.then_some(Effect::ReadSystems);
-                let measure = self.measure_wipe();
-                std::iter::once(self.find_backups()).chain(systems).chain(std::iter::once(measure)).collect()
+                std::iter::once(self.find_backups()).chain(systems).collect()
             }
             Screen::Logs => vec![Effect::ReadLogSources],
             Screen::Files => vec![Effect::ReadDir(self.state.files.path.clone())],

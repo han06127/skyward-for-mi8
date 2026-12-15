@@ -90,8 +90,8 @@ pub fn unlocked(dir: &Path) -> Result<bool> {
         // The folder is not encrypted, or its filesystem was made without
         // the means to encrypt any, as one that holds a partition the
         // phone keeps plain may be. Old kernels answer ENOTTY for an ioctl
-        // they do not know at all (the MI 8's 4.9 does), so treat that
-        // the same as "nothing encrypted here".
+        // they do not know (the MI 8's 4.9 does): treat it as "nothing
+        // encrypted here" too.
         if matches!(e.raw_os_error(), Some(libc::ENODATA | libc::ENOTTY | libc::EOPNOTSUPP)) {
             return Ok(true);
         }
@@ -232,7 +232,10 @@ pub fn add_fscrypt_key_mode(dir: &Path, key: &[u8], mode: u32) -> Result<String>
         raw: [u8; 64],
         size: u32,
     }
-    const SESSION_KEYRING: i32 = -2;
+    /// Linux's KEY_SPEC_SESSION_KEYRING. (KEY_SPEC_PROCESS_KEYRING is -2,
+    /// which is what a key added there is seen by the thread that added it
+    /// and its process only.)
+    const SESSION_KEYRING: i32 = -3;
     const SEARCH: libc::c_ulong = 10;
 
     let _ = dir;
@@ -281,6 +284,18 @@ pub fn add_fscrypt_key_mode(dir: &Path, key: &[u8], mode: u32) -> Result<String>
         bail!("the kernel took none of the key's names ({last})")
     }
     Ok(done.join(", "))
+}
+
+/// Make sure the process has a session keyring, before any thread of it is
+/// spawned. The keys fscrypt reads are linked into the session's keyring:
+/// one made after the threads are made is seen only by the thread that made
+/// it, and a thread of its own reads the names of an encrypted folder as
+/// the scrambled ones on disk.
+pub fn ensure_session_keyring() {
+    const GET_KEYRING_ID: libc::c_ulong = 0;
+    /// KEY_SPEC_SESSION_KEYRING, made if the process has none yet.
+    const SESSION_KEYRING: i32 = -3;
+    let _ = unsafe { libc::syscall(libc::SYS_keyctl, GET_KEYRING_ID, SESSION_KEYRING, 1, 0, 0) };
 }
 
 /// Ask the storage service to use the key it was given for `usage`, which

@@ -241,6 +241,7 @@ fn main() -> Result<()> {
     // The session keyring fscrypt's keys live in is made before any thread
     // is spawned, so every thread the recovery starts reads the phone's
     // own files with their names as the computer expects them.
+    #[cfg(target_os = "android")]
     skyward_crypto::fscrypt::ensure_session_keyring();
     // 【已修改】panic 走 stderr，recovery 里看不到；转进 kmsg 才能在 dmesg 里读。
     std::panic::set_hook(Box::new(|info| {

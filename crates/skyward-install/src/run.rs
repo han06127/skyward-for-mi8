@@ -820,12 +820,16 @@ fn flash_image(ctx: &mut Context, image: &Image, file_name: Option<&str>) -> Res
         }
     }
     let dir = Path::new(skyward_block::BY_NAME);
-    let slot = skyward_vab::current_slot()?.context("not an A/B phone")?;
-    // A super that does not read lists no partition to write into.
-    let rooms = skyward_vab::slot_rooms(slot).unwrap_or_else(|e| {
-        let _ = kmsg(&format!("install: super lists no logical partitions: {e:#}"));
-        Vec::new()
-    });
+    let slot = skyward_vab::current_slot()?.unwrap_or(Slot::A);
+    // A super that does not read lists no partition to write into. A phone
+    // with one slot has no super at all, so there are no logical ones either.
+    let rooms = match skyward_vab::current_slot()? {
+        Some(slot) => skyward_vab::slot_rooms(slot).unwrap_or_else(|e| {
+            let _ = kmsg(&format!("install: super lists no logical partitions: {e:#}"));
+            Vec::new()
+        }),
+        None => Vec::new(),
+    };
     let logical: Vec<String> = rooms.iter().map(|(name, _)| name.clone()).collect();
     let all = image::targets(image.kind, file_name.map(image::named), dir, &logical)?;
     let state = skyward_vab::snapshot_state()?;

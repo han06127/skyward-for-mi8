@@ -196,7 +196,9 @@ pub fn add_fscrypt_key(dir: &Path, key: &[u8]) -> Result<String> {
 }
 
 /// The ciphers a key is read with, as the kernel numbers them.
+#[cfg(target_os = "android")]
 const FS_ENCRYPTION_MODE_AES_256_XTS: u32 = 1;
+#[cfg(target_os = "android")]
 const FS_ENCRYPTION_MODE_AES_256_CTS: u32 = 4;
 
 /// The cipher the directory at `dir` encrypts with, from the policy it

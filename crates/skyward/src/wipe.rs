@@ -669,7 +669,7 @@ fn label(path: &Path) -> Result<Option<Vec<u8>>> {
     let n = unsafe { libc::lgetxattr(p.as_ptr(), name.as_ptr(), buf.as_mut_ptr().cast(), buf.len()) };
     if n < 0 {
         let e = std::io::Error::last_os_error();
-        if matches!(e.raw_os_error(), Some(libc::ENODATA) | Some(libc::EOPNOTSUPP)) {
+        if matches!(e.raw_os_error(), Some(libc::ENODATA) | Some(libc::EOPNOTSUPP) | Some(libc::ENOTTY)) {
             return Ok(None);
         }
         return Err(e).with_context(|| format!("read the label of {}", path.display()));

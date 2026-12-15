@@ -861,9 +861,16 @@ fn flash_image(ctx: &mut Context, image: &Image, file_name: Option<&str>) -> Res
         Place::Single => {
             ensure!(slots.is_empty(), "{partition} is in no slot, and was sent to {slots:?}");
             let device = dir.join(&partition);
-            image::check_super(&mut image::Expanded::new(&mut file, layout), skyward_block::size_bytes(&device)?)?;
-            detach_once(ctx)?;
-            write_image(ctx, &mut file, layout, &[device], false)?;
+            if image.kind == ImageKind::Super {
+                image::check_super(&mut image::Expanded::new(&mut file, layout), skyward_block::size_bytes(&device)?)?;
+                detach_once(ctx)?;
+                write_image(ctx, &mut file, layout, &[device], false)?;
+            } else {
+                // A one-slot phone's boot, recovery, system and vendor images
+                // go to their plain-named partition, the same way slotted
+                // ones do (a signed image keeps its footer at the end).
+                write_unmounted(ctx, &mut file, layout, std::slice::from_ref(&device))?;
+            }
         }
         Place::Logical => {
             ensure!(slots == [slot], "{partition} is a logical partition of slot {slot:?}, and was sent to {slots:?}");

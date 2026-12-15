@@ -112,6 +112,9 @@ pub struct Run {
 /// clearing the page, for every 4 KiB as it is first written, which costs
 /// more than drawing the page.
 const KEEP_BYTES: usize = 1 << 20;
+/// The most bytes a canvas is taken to hold: a page far wider than any panel
+/// is a reading gone wrong, not a page to make room for.
+const MOST_BYTES: usize = 512 << 20;
 const KEEP: usize = 6;
 
 static KEPT: std::sync::Mutex<Vec<Vec<u8>>> = std::sync::Mutex::new(Vec::new());
@@ -151,7 +154,17 @@ impl Canvas {
         let (top, bottom) = (rows.start.min(h), rows.end.clamp(rows.start.min(h), h));
         let (left, right) = (cols.start.min(w), cols.end.clamp(cols.start.min(w), w));
         let span = right - left;
-        let n = (span * (bottom - top) * 4) as usize;
+        // Worked out in `usize`, and kept within what a canvas can be: a
+        // product that wrapped would ask for a size no `Vec` can have, and
+        // the pages are never that far across.
+        let n = (span as usize).saturating_mul((bottom - top) as usize).saturating_mul(4);
+        let n = match n <= MOST_BYTES {
+            true => n,
+            false => {
+                eprintln!("canvas {w}x{h} rows {top}..{bottom} cols {left}..{right} asks for {n} bytes, more than any page holds");
+                0
+            }
+        };
         let mut data = kept(n);
         data.clear();
         if n > 0 {
@@ -169,7 +182,16 @@ impl Canvas {
     /// what is not drawn yet is never shown.
     pub fn unfilled(w: u32, h: u32, rows: std::ops::Range<u32>) -> Self {
         let (top, bottom) = (rows.start.min(h), rows.end.clamp(rows.start.min(h), h));
-        let n = (w * (bottom - top) * 4) as usize;
+        let n = (w as usize).saturating_mul((bottom - top) as usize).saturating_mul(4);
+        // A page far larger than any panel is a reading gone wrong; asking a
+        // `Vec` for it is what stops the recovery.
+        let n = match n <= MOST_BYTES {
+            true => n,
+            false => {
+                eprintln!("canvas {w}x{h} rows {top}..{bottom} asks for {n} bytes, more than any page holds");
+                0
+            }
+        };
         let mut data = kept(n);
         if data.len() >= n {
             data.truncate(n);
@@ -706,6 +728,130 @@ impl Canvas {
         } else {
             for p in run {
                 blend_px(p, color, color.a as u32);
+            }
+        }
+    }
+
+    /// A canvas filled with a colour that runs from `top` at its first row
+    /// to `bottom` at its last, row by row: a page's ground, whose shade
+    /// gives the panels lifted off it something to stand against.
+    pub fn gradient(w: u32, h: u32, top: Rgba, bottom: Rgba) -> Canvas {
+        let mut c = Canvas::new(w, h);
+        let held = c.held();
+        let rows = held.end - held.start;
+        if rows == 0 {
+            return c;
+        }
+        for y in 0..rows {
+            let t = match rows {
+                1 => 0.0,
+                n => y as f32 / (n - 1) as f32,
+            };
+            let color = crate::color::mix(top, bottom, t);
+            let start = c.at(c.left as i32, held.start as i32 + y as i32);
+            let end = start + c.span as usize * 4;
+            for px in c.data[start..end].as_chunks_mut::<4>().0 {
+                *px = [color.r, color.g, color.b, color.a];
+            }
+        }
+        c
+    }
+
+    /// The frosted glass a panel is laid on: what is under the rectangle,
+    /// blurred by about `radius` pixels and washed with `tint`, drawn back
+    /// over it. The colours behind show through as light rather than as
+    /// shapes, which is what a panel lifted off the page looks like.
+    ///
+    /// Only the pixels this canvas holds are worked on, and the blur takes
+    /// the mean of what lies beyond its edges, as glass laid over a page
+    /// takes the page's own colour at the edge.
+    pub fn frosted(&mut self, x: f32, y: f32, w: f32, h: f32, radius: f32, tint: Rgba) {
+        let (x0, x1) = self.columns(x.floor() as i32, (x + w).ceil() as i32);
+        let (y0, y1) = self.rows(y.floor() as i32, (y + h).ceil() as i32);
+        if x0 >= x1 || y0 >= y1 {
+            return;
+        }
+        let (bw, bh) = ((x1 - x0) as usize, (y1 - y0) as usize);
+        // The rectangle's pixels, then the three box passes run over them
+        // both ways as a Gaussian's stand-in.
+        let mut buf: Vec<u8> = Vec::with_capacity(bw * bh * 4);
+        for py in y0..y1 {
+            let start = self.at(x0, py);
+            buf.extend_from_slice(&self.data[start..start + bw * 4]);
+        }
+        let half = (radius / 2.0).round() as usize;
+        if half > 0 && half < bw.min(bh) {
+            let width = 2 * half + 1;
+            for _ in 0..3 {
+                // Along each row.
+                let mut row: Vec<[u32; 4]> = vec![[0; 4]; bw + 2 * half];
+                for py in 0..bh {
+                    let line = &buf[py * bw * 4..(py + 1) * bw * 4];
+                    for i in 0..bw + 2 * half {
+                        let px = i.saturating_sub(half).min(bw - 1);
+                        let p = &line[px * 4..px * 4 + 4];
+                        for c in 0..4 {
+                            row[i][c] = u32::from(p[c]);
+                        }
+                    }
+                    let mut sum = [0u32; 4];
+                    for i in 0..width {
+                        for c in 0..4 {
+                            sum[c] += row[i][c];
+                        }
+                    }
+                    let out = &mut buf[py * bw * 4..(py + 1) * bw * 4];
+                    for i in 0..bw {
+                        for c in 0..4 {
+                            out[i * 4 + c] = ((sum[c] + width as u32 / 2) / width as u32) as u8;
+                        }
+                        for c in 0..4 {
+                            sum[c] += row[(i + width).min(row.len() - 1)][c];
+                            sum[c] -= row[i][c];
+                        }
+                    }
+                }
+                // Down each column.
+                let mut col: Vec<[u32; 4]> = vec![[0; 4]; bh + 2 * half];
+                for px in 0..bw {
+                    for j in 0..bh + 2 * half {
+                        let py = j.saturating_sub(half).min(bh - 1);
+                        let p = &buf[(py * bw + px) * 4..(py * bw + px) * 4 + 4];
+                        for c in 0..4 {
+                            col[j][c] = u32::from(p[c]);
+                        }
+                    }
+                    let mut sum = [0u32; 4];
+                    for j in 0..width {
+                        for c in 0..4 {
+                            sum[c] += col[j][c];
+                        }
+                    }
+                    for j in 0..bh {
+                        for c in 0..4 {
+                            buf[(j * bw + px) * 4 + c] = ((sum[c] + width as u32 / 2) / width as u32) as u8;
+                        }
+                        for c in 0..4 {
+                            sum[c] += col[(j + width).min(col.len() - 1)][c];
+                            sum[c] -= col[j][c];
+                        }
+                    }
+                }
+            }
+        }
+        // The glass itself laid over what is behind it, and written back.
+        for py in 0..bh {
+            for px in 0..bw {
+                let at = (py * bw + px) * 4;
+                let behind = Rgba {
+                    r: buf[at],
+                    g: buf[at + 1],
+                    b: buf[at + 2],
+                    a: buf[at + 3],
+                };
+                let glass = crate::color::over(tint, behind);
+                let start = self.at(x0 + px as i32, y0 + py as i32);
+                self.data[start..start + 4].copy_from_slice(&[glass.r, glass.g, glass.b, glass.a]);
             }
         }
     }

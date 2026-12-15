@@ -398,7 +398,10 @@ impl SystemProps {
         }
         let read = match skyward_vab::current_slot()? {
             Some(slot) => installed_props(slot),
-            None => Ok(HashMap::new()),
+            // A phone whose partitions carry no slot suffix has them mounted
+            // where the recovery put them, and its build properties are read
+            // there, as the phone's own vold reads them.
+            None => installed_props_here(),
         };
         let why = read.as_ref().err().map(|e| format!("{e:#}"));
         if PROPS_UNREAD.lock().expect("nothing panics while it is held").untold(why.as_deref()) {
@@ -432,17 +435,46 @@ pub fn installed_props(slot: Slot) -> Result<HashMap<String, String>> {
     let base = |m: &skyward_vab::Mounted| -> String {
         m.partition.strip_suffix(slot.suffix()).expect("mounted partitions carry the slot suffix").to_string()
     };
-    let mut parts = skyward_vab::mounted_partitions(slot)?;
-    parts.sort_by_key(|m| PROP_ORDER.iter().position(|b| *b == base(m)).unwrap_or(PROP_ORDER.len()));
+    let parts: Vec<(String, std::path::PathBuf)> =
+        skyward_vab::mounted_partitions(slot)?.into_iter().map(|m| (base(&m), m.mount_point)).collect();
+    props_from(&parts)
+}
+
+/// The build properties of a phone whose partitions carry no slot suffix,
+/// read from where the recovery mounted them.
+fn installed_props_here() -> Result<HashMap<String, String>> {
+    let mut mounts: Vec<(String, std::path::PathBuf)> = Vec::new();
+    for (base, at) in [
+        ("system", "/mnt/system"),
+        ("vendor", "/vendor"),
+        ("product", "/product"),
+        ("odm", "/odm"),
+        ("system_ext", "/system_ext"),
+    ] {
+        let at = std::path::Path::new(at);
+        let marks = ["build.prop", "system/build.prop", "etc/build.prop", "default.prop"];
+        if marks.iter().any(|m| at.join(m).exists()) {
+            mounts.push((base.to_string(), at.to_path_buf()));
+        }
+    }
+    props_from(&mounts)
+}
+
+/// The build properties of the installed system, read from partitions given
+/// by their base names and the folders they are mounted on: a phone without
+/// slots has no mounted partitions struct to read them of.
+pub fn props_from(mounts: &[(String, std::path::PathBuf)]) -> Result<HashMap<String, String>> {
+    let mut parts = mounts.to_vec();
+    parts.sort_by_key(|(b, _)| PROP_ORDER.iter().position(|x| x == b).unwrap_or(PROP_ORDER.len()));
     let mut props: HashMap<String, String> = skyward_sys::props(BOOT_PROPS).into_iter().collect();
-    for m in &parts {
-        let files: &[&str] = match base(m).as_str() {
+    for (base, mount_point) in &parts {
+        let files: &[&str] = match base.as_str() {
             "system" => &["system/build.prop"],
             "vendor" => &["default.prop", "build.prop"],
             _ => &["etc/build.prop"],
         };
         for f in files {
-            let path = m.mount_point.join(f);
+            let path = mount_point.join(f);
             match fs::metadata(&path) {
                 Err(e) if e.kind() == ErrorKind::NotFound => continue,
                 Err(e) => return Err(e).with_context(|| format!("stat {}", path.display())),
@@ -592,10 +624,25 @@ fn battery(root: &Path) -> Result<Option<Battery>> {
     Ok(Some(Battery {
         level: parse(&read(dir.join("capacity"))?, "capacity")?,
         charge,
-        temp: parse_opt(dir.join("temp"), "temp")?,
+        // The fuel gauge's own node for the battery's temperature, where the
+        // battery's own is missing: some phones keep only one of the two.
+        temp: match parse_opt(dir.join("temp"), "temp")? {
+            Some(t) => Some(t),
+            None => ["bms", "battery"].iter().find_map(|name| {
+                let p = root.join(name).join("temp");
+                read_opt(&p).ok().flatten().and_then(|s| s.parse::<i32>().ok())
+            }),
+        },
         health: read_opt(dir.join("health"))?,
         cycles: parse_opt(dir.join("cycle_count"), "cycle_count")?,
-        design: parse_opt(dir.join("charge_full_design"), "charge_full_design")?,
+        // The design capacity some fuel gauges keep only in their own node.
+        design: match parse_opt(dir.join("charge_full_design"), "charge_full_design")? {
+            Some(d) => Some(d),
+            None => ["bms", "battery"].iter().find_map(|name| {
+                let p = root.join(name).join("charge_full_design");
+                read_opt(&p).ok().flatten().and_then(|s| s.parse::<u64>().ok())
+            }),
+        },
         full: parse_opt(dir.join("charge_full"), "charge_full")?,
         voltage: parse_opt(dir.join("voltage_now"), "voltage_now")?,
         // How quickly the charger charges: 0 normally, then fast, flash,
@@ -603,6 +650,32 @@ fn battery(root: &Path) -> Result<Option<Battery>> {
         quick: parse_opt::<u8>(root.with_file_name("qcom-battery").join("quick_charge_type"), "quick_charge_type")?.is_some_and(|k| (1..=4).contains(&k)),
         plugged,
     }))
+}
+
+/// The CPU's temperature in tenths of a degree Celsius: the warmest of the
+/// cores' own zones, as the phone's thermal driver names them, or none where
+/// it keeps none. Zones named `-usr` are the readings the system itself goes
+/// by; the `-step` ones beside them are the limits it throttles at.
+pub fn cpu_temp() -> Option<i32> {
+    let mut warmest: Option<i32> = None;
+    for entry in std::fs::read_dir("/sys/class/thermal").ok()?.flatten() {
+        let path = entry.path();
+        if !path.file_name().is_some_and(|n| n.to_string_lossy().starts_with("thermal_zone")) {
+            continue;
+        }
+        let Ok(kind) = std::fs::read_to_string(path.join("type")) else { continue };
+        let kind = kind.trim().to_ascii_lowercase();
+        if !kind.starts_with("cpu") || !kind.contains("-usr") {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(path.join("temp")) else { continue };
+        let Ok(milli) = text.trim().parse::<i64>() else { continue };
+        let tenths = (milli / 100) as i32;
+        if tenths > 0 && warmest.map_or(true, |w| tenths > w) {
+            warmest = Some(tenths);
+        }
+    }
+    warmest
 }
 
 /// Whether the power supply in `dir` says a charger or a computer is

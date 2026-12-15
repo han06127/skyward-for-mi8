@@ -20,6 +20,11 @@ pub use snapshots::Merge;
 pub enum Slot {
     A,
     B,
+    /// A phone whose partitions carry no slot suffix: one of everything, and
+    /// no other to switch to. What a phone with two slots does with `A` or
+    /// `B` is done with this one by the same code, its partitions named
+    /// without a suffix.
+    Single,
 }
 
 impl Slot {
@@ -27,6 +32,7 @@ impl Slot {
         match self {
             Slot::A => "_a",
             Slot::B => "_b",
+            Slot::Single => "",
         }
     }
 
@@ -34,13 +40,19 @@ impl Slot {
         match self {
             Slot::A => "A",
             Slot::B => "B",
+            Slot::Single => "",
         }
+    }
+
+    /// Whether there is another slot to switch to.
+    pub fn has_other(self) -> bool {
+        self != Slot::Single
     }
 
     /// The slot's metadata copy in super.
     pub fn number(self) -> u32 {
         match self {
-            Slot::A => 0,
+            Slot::A | Slot::Single => 0,
             Slot::B => 1,
         }
     }
@@ -49,6 +61,7 @@ impl Slot {
         match self {
             Slot::A => Slot::B,
             Slot::B => Slot::A,
+            Slot::Single => Slot::Single,
         }
     }
 
@@ -56,6 +69,7 @@ impl Slot {
         match s {
             "_a" => Some(Slot::A),
             "_b" => Some(Slot::B),
+            "" => Some(Slot::Single),
             _ => None,
         }
     }
@@ -78,6 +92,12 @@ pub fn current_slot() -> Result<Option<Slot>> {
         None => Ok(None),
         Some(s) => Slot::from_suffix(&s).map(Some).ok_or_else(|| anyhow!("slot suffix {s:?}")),
     }
+}
+
+/// Whether the phone has slots at all: two of each partition, and a
+/// bootloader that picks between them.
+pub fn has_slots() -> bool {
+    matches!(current_slot(), Ok(Some(slot)) if slot.has_other())
 }
 
 /// Virtual A/B update phase as libsnapshot records it. Anything but `None`
@@ -264,6 +284,11 @@ impl Update {
 }
 
 pub fn snapshot_state() -> Result<SnapshotState> {
+    // 【已修改】没有 super 的机型（dipper）根本不可能有动态分区快照，
+    // 更新状态就是"没有"；别再因为 /metadata 没挂就报 Unknown 去锁写。
+    if !Path::new(skyward_block::BY_NAME).join("super").exists() {
+        return Ok(SnapshotState::None);
+    }
     if !skyward_block::mount::is_mount_point(Path::new(METADATA))? {
         return Ok(SnapshotState::Unknown);
     }

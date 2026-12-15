@@ -517,8 +517,13 @@ pub fn targets(kind: ImageKind, named: Option<&str>, dir: &Path, logical: &[Stri
         Ok(true)
     };
     // A partition the phone has once, with no slot suffix, as every
-    // partition of a phone without slots is.
+    // partition of a phone without slots is. The data partition and super
+    // are never targets of a named image: userdata keeps the user's data,
+    // and super has its own kind.
     let single = |name: &str| -> Result<bool> {
+        if name.is_empty() || name == "userdata" || name == SUPER {
+            return Ok(false);
+        }
         let path = dir.join(name);
         path.try_exists().with_context(|| format!("look for {}", path.display()))
     };
@@ -1050,7 +1055,8 @@ mod tests {
 
         assert_eq!(names(&of(ImageKind::Other, Some("modem"))), [("modem", Place::Slotted)]);
         assert_eq!(names(&of(ImageKind::Other, Some("system"))), [("system", Place::Logical)]);
-        for kept in ["persist", "userdata", "sda", "super", "no_such"] {
+        assert_eq!(names(&of(ImageKind::Other, Some("persist"))), [("persist", Place::Single)], "a phone's one-copy partition is offered by name");
+        for kept in ["userdata", "super", "no_such"] {
             assert!(of(ImageKind::Other, Some(kept)).is_empty(), "{kept} is the phone's own to keep");
         }
         assert_eq!(names(&of(erofs, Some("userdata"))).len(), 3, "a filesystem still fits the logical partitions");

@@ -2896,8 +2896,14 @@ impl Pages<'_> {
                 }
             }
             Effect::Flash { partition, place, pick } => {
-                let slot = skyward_vab::current_slot()?.context("not an A/B phone")?;
-                self.installer.as_ref().context("no installer holds an image")?.flash(partition, pick.slots(place, slot));
+                // A phone with one slot (dipper and other old ones) has no
+                // slot to switch to; its partitions are simply named without a
+                // suffix, and `pick` gives no slots for them.
+                let slots = match skyward_vab::current_slot()? {
+                    Some(slot) => pick.slots(place, slot),
+                    None => Vec::new(),
+                };
+                self.installer.as_ref().context("no installer holds an image")?.flash(partition, slots);
             }
             Effect::Cancel => self.cancel_install(now)?,
             Effect::ReadMounts => self.app.set_mounts(self.mounts()),

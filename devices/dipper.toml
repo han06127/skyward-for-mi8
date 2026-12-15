@@ -1,0 +1,53 @@
+[device]
+codename = "dipper"
+brand = "Xiaomi"
+model = "MI 8"
+ab = false
+soc = { hans = "骁龙™845移动平台", hant = "Snapdragon™ 845 行動平台", en = "Snapdragon™ 845 Mobile Platform" }
+os_version_prop = "ro.build.version.incremental"
+
+[display]
+width = 1080
+height = 2248
+density = 440
+diagonal = 6.21
+
+[modules]
+sources = ["vendor"]
+load = []
+
+[firmware]
+partition = "modem"
+
+[partitions]
+mounted = ["dsp", "bluetooth", "persist"]
+
+[backup]
+efs = ["modemst1", "modemst2", "fsg", "fsc", "persist"]
+
+[wlan]
+modules = ["qca_cld3_wlan"]
+interface = "wlan0"
+supplicant = "/vendor/bin/hw/wpa_supplicant"
+libraries = ["/system/lib64", "/vendor/lib64"]
+# service 只接受 AIDL 形式的服务名；A10 的 supplicant 是 HIDL，先不声明。
+probe = "http://connect.rom.miui.com/generate_204"
+
+# 更新检查按 A/B 的 super/槽位设计，dipper 没有，整段去掉。
+
+[wipe]
+logs = [
+    "/data/miuilog",
+    "/data/anr",
+    "/data/tombstones",
+    "/data/vendor/diag",
+    "/data/vendor/log",
+    "/data/vendor/ramdump",
+    "/data/vendor/ssrdump",
+    "/data/vendor/tombstones",
+]
+
+[stock]
+version = "V12.5.2.0.QEACNXM"
+package = "https://bn.d.miui.com/V12.5.2.0.QEACNXM/miui_MI8_V12.5.2.0.QEACNXM_f5ec813d1c_10.0.zip"
+recovery = "263b80b2e60144879d0cf62d897d217f4c92d8290311ab9b635760d2266d5e63"

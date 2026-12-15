@@ -46,6 +46,20 @@ fn pad(out: &mut Vec<u8>, page: usize) {
 }
 
 impl BootImage {
+    /// A version 3 or 4 image from its parts (for tests that build one).
+    pub fn new(header: HeaderV3, kernel: Vec<u8>, ramdisk: Vec<u8>) -> Self {
+        Self {
+            version: header.header_version(),
+            header,
+            kernel,
+            ramdisk,
+            layout: Layout::V3,
+            second: Vec::new(),
+            recovery_dtbo: Vec::new(),
+            dtb: Vec::new(),
+        }
+    }
+
     pub fn read(path: &Path) -> Result<Self> {
         let bytes = fs::read(path).with_context(|| format!("read {}", path.display()))?;
         BootImage::parse(&bytes).with_context(|| format!("read {}", path.display()))

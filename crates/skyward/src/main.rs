@@ -238,6 +238,10 @@ enum Cmd {
 }
 
 fn main() -> Result<()> {
+    // The session keyring fscrypt's keys live in is made before any thread
+    // is spawned, so every thread the recovery starts reads the phone's
+    // own files with their names as the computer expects them.
+    skyward_crypto::fscrypt::ensure_session_keyring();
     // 【已修改】panic 走 stderr，recovery 里看不到；转进 kmsg 才能在 dmesg 里读。
     std::panic::set_hook(Box::new(|info| {
         let _ = skyward_sys::kmsg(&format!("panic: {info}"));
@@ -1053,39 +1057,7 @@ fn recovery() -> Result<()> {
                 // 分区就摆在原位，不去映射；起 UI 仍然可用。
                 match booted_slot() {
                     Ok(slot) => programs.extend(prepare(&cfg, slot)?),
-                    Err(_) => {
-                        // 非 A/B：分区就在原地，直接按名字挂。
-                        skyward_sys::kmsg("not an A/B device: mounting the partitions where they are")?;
-                        let mounts = static_mount::mount_all();
-                        for m in &mounts.partitions {
-                            skyward_sys::kmsg(&format!("mounted {} on {} ({})", m.partition, m.mount_point.display(), m.filesystem))?;
-                        }
-                        for d in &mounts.damaged {
-                            skyward_sys::kmsg(&format!("not mounted: {d}"))?;
-                        }
-                        // 分区挂上之后，照 A/B 那样把 vendor 里的硬件服务
-                        // （keymaster/gatekeeper 等）拉起来，解密才有人可问。
-                        let parts: Vec<(String, PathBuf)> =
-                            mounts.partitions.iter().map(|m| (m.partition.clone(), m.mount_point.clone())).collect();
-                        match skyward_info::props_from(&parts) {
-                            Ok(props) => {
-                                // 没有 slot，就从已挂载的分区里读钥匙程序，和 A/B 一样。
-                                let found = {
-                                    let mounts = mounts.partitions.clone();
-                                    let own = props.clone();
-                                    let found = (|| -> Result<keys::Found> {
-                                        let libraries = secure::libraries()?;
-                                        keys::found_static(&mounts, own, libraries.as_deref())
-                                    })();
-                                    Some(found)
-                                };
-                                if let Err(e) = bring_up(&cfg, props, found) {
-                                    skyward_sys::kmsg(&format!("devices not brought up: {e:#}"))?;
-                                }
-                            }
-                            Err(e) => skyward_sys::kmsg(&format!("the installed build is not read: {e:#}"))?,
-                        }
-                    }
+                    Err(_) => programs.extend(prepare_static(&cfg)?),
                 }
             }
             let root = Path::new("/");
@@ -1099,6 +1071,41 @@ fn recovery() -> Result<()> {
     run().inspect_err(|e| {
         let _ = skyward_sys::kmsg(&format!("recovery failed: {e:#}"));
     })
+}
+
+/// Mount the partitions a phone without slots keeps where the table puts
+/// them, then bring up what runs from them, as [`prepare`] does with the
+/// slot's. The programs the partitions name for the phone's keys are read
+/// from them and started, the same way.
+#[cfg(target_os = "android")]
+fn prepare_static(cfg: &DeviceConfig) -> Result<Vec<skyward_config::Service>> {
+    skyward_sys::kmsg("not an A/B device: mounting the partitions where they are")?;
+    let mounts = static_mount::mount_all();
+    for m in &mounts.partitions {
+        skyward_sys::kmsg(&format!("mounted {} on {} ({})", m.partition, m.mount_point.display(), m.filesystem))?;
+    }
+    for d in &mounts.damaged {
+        skyward_sys::kmsg(&format!("not mounted: {d}"))?;
+    }
+    let parts: Vec<(String, PathBuf)> = mounts.partitions.iter().map(|m| (m.partition.clone(), m.mount_point.clone())).collect();
+    match skyward_info::props_from(&parts) {
+        Ok(props) => {
+            let found = {
+                let mounts = mounts.partitions.clone();
+                let own = props.clone();
+                let found = (|| -> Result<keys::Found> {
+                    let libraries = secure::libraries()?;
+                    keys::found_static(&mounts, own, libraries.as_deref())
+                })();
+                Some(found)
+            };
+            if let Err(e) = bring_up(cfg, props, found) {
+                skyward_sys::kmsg(&format!("devices not brought up: {e:#}"))?;
+            }
+        }
+        Err(e) => skyward_sys::kmsg(&format!("the installed build is not read: {e:#}"))?,
+    }
+    Ok(Vec::new())
 }
 
 /// Map and mount the slot's partitions from super, then bring up what runs

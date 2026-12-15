@@ -73,15 +73,26 @@ impl Service {
     /// and the computer finds no storage until one is offered.
     pub fn start(device: Device, zone: TimeZone) -> Result<Service> {
         let (messages, asked) = worker::telling().context("make the MTP thread's wake pipe")?;
-        let port = Port::open(asked.fd())?;
         let stop = Arc::new(AtomicBool::new(false));
         let responder = Responder::new(device, zone, stop.clone());
         let mail = Mailbox { asked, pending: VecDeque::new(), stop: stop.clone() };
-        skyward_sys::set_prop(READY, "1")?;
         let thread = thread::Builder::new()
             .name("mtp".into())
             .spawn(move || {
-                let mut port = port;
+                // The port is opened here, on the thread that serves it:
+                // writing its descriptors waits for the port to be bound,
+                // and the pages must not stand still for that.
+                let mut port = match Port::open(mail.asked.fd()) {
+                    Ok(port) => port,
+                    Err(e) => {
+                        let _ = kmsg(&format!("mtp: the port could not be opened: {e:#}"));
+                        return Err(e);
+                    }
+                };
+                if let Err(e) = skyward_sys::set_prop(READY, "1") {
+                    let _ = kmsg(&format!("mtp: the port was not told ready: {e:#}"));
+                    return Err(e);
+                }
                 let served = serve(&mut port, responder, mail);
                 if let Err(e) = &served {
                     let _ = kmsg(&format!("mtp: file transfer stops: {e:#}"));

@@ -1,3 +1,6 @@
+#![allow(dead_code)]
+#![allow(clippy::needless_range_loop)]
+
 pub mod app;
 pub mod canvas;
 pub mod charge;

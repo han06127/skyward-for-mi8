@@ -671,7 +671,7 @@ pub fn cpu_temp() -> Option<i32> {
         let Ok(text) = std::fs::read_to_string(path.join("temp")) else { continue };
         let Ok(milli) = text.trim().parse::<i64>() else { continue };
         let tenths = (milli / 100) as i32;
-        if tenths > 0 && warmest.map_or(true, |w| tenths > w) {
+        if tenths > 0 && warmest.is_none_or(|w| tenths > w) {
             warmest = Some(tenths);
         }
     }

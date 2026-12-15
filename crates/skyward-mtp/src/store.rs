@@ -279,7 +279,7 @@ impl Store {
             // garbage. The folder is read again instead, which sees every
             // entry as the computer sees it and names the one that came and
             // the one that went.
-            Raw::Appeared(wd, _) | Raw::Vanished(wd, _) => {
+            Raw::Appeared(wd) | Raw::Vanished(wd) => {
                 let Some(folder) = self.watch.folder(wd) else { return };
                 let _ = self.read(folder, true);
             }
@@ -307,8 +307,8 @@ enum Raw {
     Overflow,
     /// The folder is followed no longer: it is gone, or its filesystem.
     Gone(i32),
-    Appeared(i32, OsString),
-    Vanished(i32, OsString),
+    Appeared(i32),
+    Vanished(i32),
     Written(i32, OsString),
 }
 
@@ -394,9 +394,9 @@ impl Watch {
                 } else if name.is_empty() {
                     None
                 } else if mask & (libc::IN_CREATE | libc::IN_MOVED_TO) != 0 {
-                    Some(Raw::Appeared(wd, name))
+                    Some(Raw::Appeared(wd))
                 } else if mask & (libc::IN_DELETE | libc::IN_MOVED_FROM) != 0 {
-                    Some(Raw::Vanished(wd, name))
+                    Some(Raw::Vanished(wd))
                 } else if mask & libc::IN_CLOSE_WRITE != 0 {
                     Some(Raw::Written(wd, name))
                 } else {

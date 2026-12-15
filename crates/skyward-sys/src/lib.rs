@@ -189,6 +189,12 @@ pub const LOG: &str = "/skyward/run/recovery.log";
 /// The file [`kmsg`] writes its lines to as well, once [`keep_log`] opened
 /// it.
 static KEPT: OnceLock<Mutex<File>> = OnceLock::new();
+/// The same log kept on a partition a restart leaves as it is, so that what
+/// the phone last did before it stopped is still there to read afterwards.
+static MIRROR: OnceLock<Option<Mutex<File>>> = OnceLock::new();
+/// Where that copy is kept: the cache partition, which holds nothing a phone
+/// needs back.
+const MIRROR_PATH: &str = "/cache/skyward.log";
 
 /// Whether the file [`keep_log`] opened was there already, an earlier run
 /// of the recovery service having kept its log in it.
@@ -199,6 +205,7 @@ static RUNS_AGAIN: OnceLock<bool> = OnceLock::new();
 pub fn keep_log(path: &Path) -> Result<()> {
     let again = path.exists();
     let file = OpenOptions::new().create(true).append(true).open(path).with_context(|| format!("open {}", path.display()))?;
+    let _ = MIRROR.set(OpenOptions::new().create(true).append(true).open(MIRROR_PATH).ok().map(Mutex::new));
     KEPT.set(Mutex::new(file)).map_err(|_| anyhow!("the log is kept in a file already"))?;
     RUNS_AGAIN.set(again).map_err(|_| anyhow!("the log is kept in a file already"))
 }
@@ -229,8 +236,17 @@ const RECORD_MOST: usize = 1024 - 48;
 pub fn kmsg(text: &str) -> Result<()> {
     let kept = match KEPT.get() {
         Some(kept) => {
+            let at = since_boot();
             let mut kept = kept.lock().expect("nothing panics while writing the log");
-            since_boot().and_then(|at| writeln!(kept, "[{:>12.6}] {text}", at.as_secs_f64()).with_context(|| format!("write {LOG}")))
+            at.and_then(|at| {
+                let stamp = at.as_secs_f64();
+                writeln!(kept, "[{stamp:>12.6}] {text}").with_context(|| format!("write {LOG}"))?;
+                if let Some(Some(mirror)) = MIRROR.get() {
+                    let mut mirror = mirror.lock().expect("nothing panics while writing the log");
+                    let _ = writeln!(mirror, "[{stamp:>12.6}] {text}");
+                }
+                Ok(())
+            })
         }
         None => Ok(()),
     };

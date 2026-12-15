@@ -40,20 +40,48 @@ impl Entry {
     pub fn is_dir(&self) -> bool {
         self.mode & S_IFMT == S_IFDIR
     }
+
+    pub fn is_link(&self) -> bool {
+        self.mode & S_IFMT == S_IFLNK
+    }
+}
+
+/// The framing a ramdisk's archive comes in, which is the framing the device's
+/// kernel unpacks: gzip on Android 10 and earlier, LZ4 on later releases.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Compression {
+    Gzip,
+    #[default]
+    Lz4,
 }
 
 /// An initramfs held in memory, so entries keep their owners, modes and
 /// device numbers exactly as the archive had them.
 pub struct Ramdisk {
     pub entries: Vec<Entry>,
+    /// The framing the ramdisk was read in, which `encode` writes it back in,
+    /// so that a stock phone's kernel still finds the archive it expects.
+    compression: Compression,
+}
+
+impl Default for Ramdisk {
+    fn default() -> Self {
+        Self { entries: Vec::new(), compression: Compression::Lz4 }
+    }
 }
 
 impl Ramdisk {
-    /// Unpack an LZ4 (legacy framing) compressed newc archive, as Android
-    /// boot images carry.
+    /// Unpack a gzip or LZ4 (legacy framing) compressed newc archive, as
+    /// Android boot images carry: gzip on Android 10 and earlier, LZ4 after.
     pub fn decode(compressed: &[u8]) -> Result<Self> {
         let mut cpio = Vec::new();
-        lz4_flex::frame::FrameDecoder::new(compressed).read_to_end(&mut cpio).context("lz4 decode")?;
+        let compression = if compressed.starts_with(&[0x1f, 0x8b]) {
+            flate2::read::GzDecoder::new(compressed).read_to_end(&mut cpio).context("gzip decode")?;
+            Compression::Gzip
+        } else {
+            lz4_flex::frame::FrameDecoder::new(compressed).read_to_end(&mut cpio).context("lz4 decode")?;
+            Compression::Lz4
+        };
         let mut entries = Vec::new();
         let mut rest = Cursor::new(cpio.as_slice());
         loop {
@@ -77,14 +105,18 @@ impl Ramdisk {
             entries.push(entry);
             rest = r.finish().context("cpio entry end")?;
         }
-        Ok(Ramdisk { entries })
+        Ok(Ramdisk { entries, compression })
     }
 
-    /// Pack as a newc archive compressed the way AOSP packs boot ramdisks,
-    /// with the reference `lz4` tool in legacy framing (the kernel's initramfs
-    /// unpacker reads no other LZ4 framing) at its highest compression.
+    /// Pack as a newc archive in the framing the ramdisk was read in: gzip, or
+    /// LZ4's legacy framing (the kernel's initramfs unpacker reads no other
+    /// LZ4 framing) through the reference `lz4` tool at its highest compression.
     pub fn encode(&self) -> Result<Vec<u8>> {
-        lz4_tool(&self.archive()?)
+        let archive = self.archive()?;
+        match self.compression {
+            Compression::Gzip => gzip(&archive),
+            Compression::Lz4 => lz4_tool(&archive),
+        }
     }
 
     /// Pack as a newc archive, uncompressed.
@@ -144,6 +176,14 @@ impl Ramdisk {
             Some(_) => bail!("{name} is not a regular file"),
             None => bail!("{name} is not in the ramdisk"),
         }
+    }
+
+    /// Take out every entry whose name starts with `prefix`, folders that
+    /// held nothing else among them. Gives how many went.
+    pub fn remove_prefix(&mut self, prefix: &str) -> usize {
+        let before = self.entries.len();
+        self.entries.retain(|e| !e.name.starts_with(prefix));
+        before - self.entries.len()
     }
 
     /// Add a root-owned regular file, creating missing parent directories.
@@ -275,6 +315,16 @@ pub fn lz4_legacy(input: &[u8]) -> Vec<u8> {
     out
 }
 
+/// `input` compressed as a gzip stream, the framing a phone of Android 10 and
+/// earlier packs its ramdisks in.
+fn gzip(input: &[u8]) -> Result<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut writer = flate2::write::GzEncoder::new(&mut out, flate2::Compression::best());
+    writer.write_all(input).context("gzip")?;
+    writer.finish().context("gzip")?;
+    Ok(out)
+}
+
 fn lz4_tool(input: &[u8]) -> Result<Vec<u8>> {
     let mut child = Command::new("lz4")
         .args(["-l", "-12", "--favor-decSpeed", "-c"])
@@ -299,7 +349,7 @@ mod tests {
 
     #[test]
     fn round_trip_keeps_metadata() {
-        let mut rd = Ramdisk { entries: Vec::new() };
+        let mut rd = Ramdisk::default();
         rd.add("system/bin/recovery", 0o750, b"binary".to_vec()).unwrap();
         rd.entries.push(Entry {
             name: "dev/console".into(),
@@ -348,9 +398,9 @@ mod tests {
 
     #[test]
     fn a_stream_after_the_vendor_ramdisk_is_read_on_into() {
-        let mut vendor = Ramdisk { entries: Vec::new() };
+        let mut vendor = Ramdisk::default();
         vendor.add("lib/modules/ufs_qcom.ko", 0o644, b"module".to_vec()).unwrap();
-        let mut ours = Ramdisk { entries: Vec::new() };
+        let mut ours = Ramdisk::default();
         ours.add("init", 0o750, b"program".to_vec()).unwrap();
         let joined = [vendor.encode().unwrap(), lz4_legacy(&ours.archive().unwrap())].concat();
         assert_eq!(unpacked_by_the_tool(&joined), [vendor.archive().unwrap(), ours.archive().unwrap()].concat(), "both archives, one after the other");
@@ -358,7 +408,7 @@ mod tests {
 
     #[test]
     fn a_link_is_kept_as_a_link_to_its_target() {
-        let mut rd = Ramdisk { entries: Vec::new() };
+        let mut rd = Ramdisk::default();
         rd.add("system/bin/recovery", 0o750, b"binary".to_vec()).unwrap();
         rd.link("system/bin/zstd", "recovery").unwrap();
         rd.link("sbin/sh", "/system/bin/sh").unwrap();
@@ -401,6 +451,7 @@ mod tests {
                 mine("system/bin/init", S_IFREG | 0o750, b"new program"),
                 mine("system/bin/pipe", S_IFIFO | 0o600, b""),
             ],
+            ..Default::default()
         };
         rd.unpack(root).unwrap();
         let meta = |name: &str| fs::symlink_metadata(root.join(name)).unwrap();
@@ -425,14 +476,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         fs::create_dir(dir.path().join("lib")).unwrap();
         fs::write(dir.path().join("lib/modules.load"), b"").unwrap();
-        let rd = Ramdisk { entries: vec![mine("lib", S_IFREG | 0o644, b"a file")] };
+        let rd = Ramdisk { entries: vec![mine("lib", S_IFREG | 0o644, b"a file")], ..Default::default() };
         assert!(rd.unpack(dir.path()).is_err());
         assert!(dir.path().join("lib/modules.load").exists());
     }
 
     #[test]
     fn a_link_already_there_is_pointed_anew_keeping_the_rest_of_its_entry() {
-        let mut rd = Ramdisk { entries: Vec::new() };
+        let mut rd = Ramdisk::default();
         rd.add("system/bin/ziptool", 0o755, b"binary".to_vec()).unwrap();
         rd.entries.push(Entry {
             name: "system/bin/unzip".into(),
@@ -452,5 +503,19 @@ mod tests {
         assert_eq!((unzip.data.as_slice(), unzip.mode, unzip.gid), (b"recovery".as_slice(), S_IFLNK | 0o755, 2000));
         assert_eq!(back.entries.len(), count, "no second entry of the name");
         assert!(back.find("system/bin/ziptool").is_some(), "what it pointed to stays");
+    }
+
+    #[test]
+    fn a_gzip_ramdisk_is_read_and_written_back_as_gzip() {
+        let mut rd = Ramdisk::default();
+        rd.add("system/bin/recovery", 0o750, b"binary".to_vec()).unwrap();
+        let gz = gzip(&rd.archive().unwrap()).unwrap();
+        assert_eq!(&gz[..2], &[0x1f, 0x8b], "the framing Android 10 and earlier use");
+
+        let back = Ramdisk::decode(&gz).unwrap();
+        assert_eq!(back.find("system/bin/recovery").unwrap().data, b"binary");
+        let again = back.encode().unwrap();
+        assert_eq!(&again[..2], &[0x1f, 0x8b], "written back in the framing it came in");
+        assert_eq!(Ramdisk::decode(&again).unwrap().find("system/bin/recovery").unwrap().data, b"binary");
     }
 }

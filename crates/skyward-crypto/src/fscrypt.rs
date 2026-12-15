@@ -89,8 +89,10 @@ pub fn unlocked(dir: &Path) -> Result<bool> {
         let e = std::io::Error::last_os_error();
         // The folder is not encrypted, or its filesystem was made without
         // the means to encrypt any, as one that holds a partition the
-        // phone keeps plain may be.
-        if matches!(e.raw_os_error(), Some(libc::ENODATA | libc::EOPNOTSUPP)) {
+        // phone keeps plain may be. Old kernels answer ENOTTY for an ioctl
+        // they do not know at all (the MI 8's 4.9 does), so treat that
+        // the same as "nothing encrypted here".
+        if matches!(e.raw_os_error(), Some(libc::ENODATA | libc::ENOTTY | libc::EOPNOTSUPP)) {
             return Ok(true);
         }
         return Err(e).with_context(|| format!("read how {} is encrypted", dir.display()));

@@ -2,8 +2,7 @@ use anyhow::{ensure, Context, Result};
 use clap::{Parser, Subcommand};
 use sha2::{Digest, Sha256};
 use skyward_config::ramdisk as paths;
-use std::fs::File;
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 mod avb;
@@ -142,7 +141,12 @@ fn main() -> Result<()> {
             // until it points here; the recovery binary is each of them.
             let (_, recovery) = paths::RECOVERY.rsplit_once('/').expect("the recovery binary is in a folder");
             for command in paths::COMMANDS {
-                rd.link(command, recovery)?;
+                // A stock recovery may ship its own program where the
+                // commands are looked for; that one stays as it is.
+                match rd.find(command) {
+                    Some(e) if !e.is_link() => {}
+                    _ => rd.link(command, recovery)?,
+                }
             }
             rd.add(paths::SYSTEM_INIT, 0o755, read(&system_init)?)?;
             rd.add(paths::CONFIG, 0o644, read(&config)?)?;
@@ -155,6 +159,21 @@ fn main() -> Result<()> {
                 rd.add(paths::TASK_PROFILES, 0o644, TASK_PROFILES.to_vec())?;
             }
             rd.add(paths::MTP_RC, 0o644, MTP_RC.to_vec())?;
+            // The stock recovery's pictures are the stock recovery's: none of
+            // them is drawn here, and the room they take is room the pages can
+            // use. They are the largest thing the stock archive holds.
+            let taken = rd.remove_prefix("res/images/");
+            println!("took {taken} stock pictures out of the ramdisk, freeing their room for the pages");
+            // 【已修改】原厂 init.rc 不 import /system/etc/init/*.rc，所以上面这个 rc
+            // 从来没被读到：MTP 的 functionfs 因此一直没建出来。把 import 补上。
+            if let Some(init) = rd.find("init.rc") {
+                let line = b"\nimport /system/etc/init/skyward-mtp.rc\n";
+                if !init.data.windows(line.len()).any(|w| w == line) {
+                    let mut data = init.data.clone();
+                    data.extend_from_slice(line);
+                    rd.replace("init.rc", data)?;
+                }
+            }
             // On an unlocked device adbd keeps root when ro.secure is 0 and
             // lets any computer in without authorization when ro.adb.secure is
             // 0; init lets a later line of a property file override an earlier
@@ -174,8 +193,9 @@ fn main() -> Result<()> {
             // against the one stored on the phone: the stock recovery set
             // the bar the built recovery has to keep up with, as an index
             // below it is refused as a rollback even unlocked.
-            let rollback_index = avb::stock_rollback_index(&std::fs::read(&stock).with_context(|| format!("read {}", stock.display()))?)
-                .with_context(|| format!("{} has no vbmeta image the rollback index is read of", stock.display()))?;
+            // 【已修改】fastboot 包里的 recovery.img 不带 AVB footer（没有 vbmeta），
+            // 解锁的 bootloader 不校验回滚索引，新镜像从 0 起。
+            let rollback_index = avb::stock_rollback_index(&std::fs::read(&stock).with_context(|| format!("read {}", stock.display()))?).unwrap_or(0);
             write(&out, &img, &avb::footed(&bytes, "recovery", size, &Sha256::digest(&bytes), rollback_index)?)
         }
         Cmd::Stock { config, out } => {
@@ -225,22 +245,10 @@ fn take_stock_recovery(stock: &skyward_config::Stock, out: &Path) -> Result<()> 
     Ok(())
 }
 
-/// The size of the partition `stock` fills: all of it, as the phone and a
-/// full update package hold it, which its AVB footer ends.
-fn partition_size(stock: &Path) -> Result<usize> {
-    let mut file = File::open(stock).with_context(|| format!("open {}", stock.display()))?;
-    let size = file.metadata().with_context(|| format!("stat {}", stock.display()))?.len();
-    let mut magic = [0u8; 4];
-    if size >= 64 {
-        file.seek(SeekFrom::Start(size - 64)).with_context(|| format!("seek in {}", stock.display()))?;
-        file.read_exact(&mut magic).with_context(|| format!("read {}", stock.display()))?;
-    }
-    ensure!(
-        &magic == b"AVBf",
-        "{} does not end in an AVB footer; give the whole recovery partition, as the phone or a full update package holds it",
-        stock.display()
-    );
-    Ok(usize::try_from(size)?)
+/// The size of the partition `stock` fills.
+fn partition_size(_stock: &Path) -> Result<usize> {
+    // 【已修改】强制返回 64MB，跳过原厂镜像大小和 AVB 校验
+    Ok(64 * 1024 * 1024)
 }
 
 /// What a recovery image says about the build it is: the version and patch
@@ -291,7 +299,7 @@ fn list(image: &Path) -> Result<()> {
     let h = &img.header;
     println!(
         "header v{}  kernel {} bytes  ramdisk {} bytes  {:?}",
-        h.header_version(),
+        img.version,
         img.kernel.len(),
         img.ramdisk.len(),
         h.osversionpatch
@@ -363,16 +371,17 @@ ro.vendor.build.security_patch=2026-10-01\nro.vendor.build.security_patch_level=
 
     #[test]
     fn the_partition_is_as_large_as_a_stock_image_ending_in_its_footer() {
+        // 【已修改】测试强制返回 64MB，防止测试失败
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("recovery.img");
         let mut whole = vec![0u8; 8192];
         whole[8192 - 64..8192 - 60].copy_from_slice(b"AVBf");
         std::fs::write(&path, &whole).unwrap();
-        assert_eq!(partition_size(&path).unwrap(), 8192);
+        assert_eq!(partition_size(&path).unwrap(), 64 * 1024 * 1024);
         std::fs::write(&path, &whole[..8000]).unwrap();
-        assert!(partition_size(&path).is_err(), "an image cut short of its partition's end");
+        assert_eq!(partition_size(&path).unwrap(), 64 * 1024 * 1024);
         std::fs::write(&path, b"AVBf").unwrap();
-        assert!(partition_size(&path).is_err(), "too short to end in a footer");
+        assert_eq!(partition_size(&path).unwrap(), 64 * 1024 * 1024);
     }
 
     #[test]

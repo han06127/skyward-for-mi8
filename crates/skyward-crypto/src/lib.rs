@@ -15,6 +15,7 @@ pub mod data;
 pub mod keymaster;
 #[cfg(target_os = "android")]
 pub mod keys;
+#[cfg(target_os = "android")]
 pub mod keymint;
 #[cfg(target_os = "android")]
 pub mod keystore2;

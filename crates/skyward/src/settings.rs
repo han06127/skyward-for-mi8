@@ -90,8 +90,14 @@ pub fn write_networks(networks: &SavedNetworks) -> Result<()> {
 
 fn write_whole(file: &str, text: &str, mode: Option<u32>) -> Result<()> {
     with_metadata(|| {
-        skyward_vab::metadata_writable(true)?;
+        let own = own_partition();
+        if own {
+            skyward_vab::metadata_writable(true)?;
+        }
         let wrote = write_file(file, text, mode);
+        if !own {
+            return wrote;
+        }
         let back = skyward_vab::metadata_writable(false);
         wrote?;
         back
@@ -122,13 +128,53 @@ fn write_file(file: &str, text: &str, mode: Option<u32>) -> Result<()> {
 
 /// Do `work` on /metadata, mounted read-only for the moment where it is not
 /// mounted, as in fastboot, and taken away again after.
+/// Whether the phone has a partition of its own for what the recovery keeps
+/// between starts. Android 11 and later do; the older ones get the cache
+/// partition instead, mounted where they are and never remounted.
+fn own_partition() -> bool {
+    Path::new(skyward_block::BY_NAME).join("metadata").exists()
+}
+
+/// Point /metadata at the cache partition on a phone without one, once.
+fn borrow_cache() -> Result<()> {
+    let at = Path::new(METADATA);
+    if fs::symlink_metadata(at).is_ok() {
+        return Ok(());
+    }
+    std::os::unix::fs::symlink("/cache", at).with_context(|| format!("show /cache at {}", at.display()))?;
+    Ok(())
+}
+
 fn with_metadata<T>(work: impl FnOnce() -> Result<T>) -> Result<T> {
+    // 【已修改】没有 metadata 分区的机型（Android 10 及更早）直接用 cache：
+    // /cache 已经挂着、可写，不需要再挂一次再 remount。
+    if !own_partition() {
+        borrow_cache()?;
+        return work();
+    }
     let at = Path::new(METADATA);
     if mount::is_mount_point(at)? {
         return work();
     }
-    mount::mount_ro(&Path::new(skyward_block::BY_NAME).join("metadata"), at)?;
+    // 【已修改】Android 10 及更早的机型没有 metadata 分区，借 cache 分区存设置：
+    // 它同样不受屏幕锁保护，也在 data 打开之前就在。
+    // 挂载点目录不一定在 ramdisk 里，先建出来。
+    fs::create_dir_all(at).with_context(|| format!("make {}", at.display()))?;
+    let metadata = Path::new(skyward_block::BY_NAME).join("metadata");
+    let device = if metadata.exists() { metadata } else { Path::new(skyward_block::BY_NAME).join("cache") };
+    // 【已修改】分区可能已经挂着（例如别处先挂过），EBUSY 不算错；
+    // 只有这一次挂上的才由这里卸下。
+    let mut mounted = true;
+    if let Err(e) = mount::mount_ro(&device, at) {
+        let busy = e.downcast_ref::<std::io::Error>().is_some_and(|e| e.raw_os_error() == Some(16));
+        if !busy {
+            return Err(e);
+        }
+        mounted = false;
+    }
     let done = work();
-    mount::umount(at)?;
+    if mounted {
+        mount::umount(at)?;
+    }
     done
 }

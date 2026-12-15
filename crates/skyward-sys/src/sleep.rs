@@ -58,7 +58,11 @@ pub struct Sleeper {
 
 impl Sleeper {
     pub fn start() -> Result<Sleeper> {
-        fs::write(MEM_SLEEP, "s2idle").with_context(|| format!("write s2idle to {MEM_SLEEP}"))?;
+        // 【已修改】部分机型的 /sys/power/mem_sleep 不可写（SELinux 或内核没有该节点），
+        // 沿用内核默认的挂起方式即可，不该让整个 recovery 起不来。
+        if let Err(e) = fs::write(MEM_SLEEP, "s2idle") {
+            let _ = crate::kmsg(&format!("mem_sleep not set, sleeping as configured: {e}"));
+        }
         let (tell, told) = worker::telling().context("make the sleeper's wake pipe")?;
         let leave = Arc::new((Mutex::new(Leave { allowed: false, not_before: Instant::now() }), Condvar::new()));
         let shared = leave.clone();

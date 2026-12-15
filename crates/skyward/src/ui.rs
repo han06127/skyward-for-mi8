@@ -2896,9 +2896,8 @@ impl Pages<'_> {
                 }
             }
             Effect::Flash { partition, place, pick } => {
-                // A phone with one slot (dipper and other old ones) has no
-                // slot to switch to; its partitions are simply named without a
-                // suffix, and `pick` gives no slots for them.
+                // A partition the phone has once is written without a slot:
+                // where anything has slots, those the choice names are sent.
                 let slots = match skyward_vab::current_slot()? {
                     Some(slot) => pick.slots(place, slot),
                     None => Vec::new(),
@@ -3273,8 +3272,11 @@ impl Pages<'_> {
     /// the page's to report, with what to do first.
     fn relabel(&mut self, now: u64) -> Result<()> {
         ensure!(self.relabeler.is_none(), "relabeling is under way already");
-        let slot = skyward_vab::current_slot()?.context("not an A/B phone")?;
-        match relabel::rule_files(slot) {
+        let rules = match skyward_vab::current_slot()? {
+            Some(slot) => relabel::rule_files(slot),
+            None => relabel::rule_files_static(),
+        };
+        match rules {
             Ok(rules) => {
                 self.relabeler = Some(filework::Worker::start(filework::Task::Relabel { rules })?);
                 self.app.relabel_started();
@@ -3419,8 +3421,14 @@ impl Pages<'_> {
     /// boot.
     fn enter_recovery(&mut self) -> Result<()> {
         skyward_sys::usb::switch(skyward_sys::usb::resting(), USB_TIMEOUT)?;
-        let slot = skyward_vab::current_slot()?.context("not an A/B phone")?;
-        crate::prepare(self.cfg, slot)?;
+        match skyward_vab::current_slot()? {
+            Some(slot) => {
+                crate::prepare(self.cfg, slot)?;
+            }
+            None => {
+                crate::prepare_static(self.cfg)?;
+            }
+        }
         self.read_at = Instant::now();
         read_details(self.cfg, &mut self.info, &mut self.unread.details, &mut self.app)?;
         self.fastboot = false;

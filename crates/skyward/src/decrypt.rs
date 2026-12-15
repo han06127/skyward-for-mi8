@@ -5,7 +5,7 @@
 use anyhow::{Context, Result};
 use skyward_binder::driver::Binder;
 use skyward_crypto::data::{self, Closed, Opening};
-use skyward_crypto::keymint::KeyMint;
+use skyward_crypto::keys::Keys;
 use skyward_crypto::refused::Refused;
 use skyward_sys::worker::Worker;
 use std::fs;
@@ -48,12 +48,18 @@ pub struct Decryptor {
 
 impl Decryptor {
     pub fn start(job: Job) -> Result<Decryptor> {
-        let worker = Worker::start("decrypt", move |tell| {
-            tell.tell(match job {
-                Job::Open => Ended::Opened(with_data_keys(data::open_without_credential)),
-                Job::Unlock { closed, user, credential } => Ended::Unlocked { user, still: unlock(&closed, user, &credential) },
-            });
-        })?;
+        // The work runs here, on the thread that shows the pages. A key is
+        // held for the session of the process that let it in, and the pages
+        // that show the phone's own files read them from this thread; work
+        // done on a thread of its own puts the key where they do not look,
+        // and the names come out as scrambled as they were.
+        let ended = match job {
+            Job::Open => Ended::Opened(with_data_keys(data::open_without_credential)),
+            Job::Unlock { closed, user, credential } => Ended::Unlocked { user, still: unlock(&closed, user, &credential) },
+        };
+        // Handed back the way the pages wait for it: a worker that has
+        // nothing left to do but say how it went.
+        let worker = Worker::start("decrypt", move |tell| { tell.tell(ended); })?;
         Ok(Decryptor { worker })
     }
 
@@ -74,8 +80,8 @@ impl Decryptor {
 /// those of `user` did not open.
 fn unlock(closed: &[Closed], user: u32, credential: &[u8]) -> Result<Vec<Closed>, NotOpened> {
     let done = (|| {
-        let binder = Binder::open()?;
-        let service = KeyMint::open(&binder)?;
+        let (binder, hardware) = (Binder::open()?, Binder::hardware()?);
+        let service = Keys::open(&binder, &hardware)?;
         data::unlock(&service, closed, user, credential)
     })();
     done.map_err(|e| match Refused::told_by(&e) {
@@ -134,13 +140,13 @@ pub fn held_off(user: u32) -> Result<Option<u64>> {
 /// partition encrypted, and nothing where it has not, so that a partition
 /// kept as the plain filesystem it is opens on a phone whose key service
 /// does not start. Says why it failed in words for the page.
-pub fn with_data_keys<T>(work: impl FnOnce(Option<&KeyMint>) -> Result<T>) -> Result<T, String> {
+pub fn with_data_keys<T>(work: impl FnOnce(Option<&Keys>) -> Result<T>) -> Result<T, String> {
     let done = (|| {
         if !data::keyed()? {
             return work(None);
         }
-        let binder = Binder::open()?;
-        let service = KeyMint::open(&binder)?;
+        let (binder, hardware) = (Binder::open()?, Binder::hardware()?);
+        let service = Keys::open(&binder, &hardware)?;
         work(Some(&service))
     })();
     done.map_err(|e| format!("{e:#}"))

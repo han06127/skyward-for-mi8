@@ -46,7 +46,6 @@ const SETTINGS: Text = page::SETTINGS;
 const MOUNT: Text = page::MOUNT;
 
 pub const ENTRIES: &[Entry] = &[
-    entry(page::WLAN, HOME, Screen::Wlan, keys::WLAN),
     entry(page::DUAL_BOOT, HOME, Screen::Systems, keys::DUAL_BOOT),
     entry(INSTALL, HOME, Screen::Install, keys::INSTALL),
     entry(texts::install::title::FROM_STORAGE, INSTALL, Screen::Install, keys::FROM_STORAGE),
@@ -62,7 +61,6 @@ pub const ENTRIES: &[Entry] = &[
     entry(page::RELABEL, ADVANCED, Screen::Relabel, keys::RELABEL),
     entry(page::FILESYSTEMS, ADVANCED, Screen::Filesystems, keys::FILESYSTEMS),
     entry(page::LOGS, ADVANCED, Screen::Logs, keys::LOGS),
-    entry(page::UPDATE, ADVANCED, Screen::Update, keys::UPDATE),
     entry(SETTINGS, HOME, Screen::Settings, keys::SETTINGS),
     entry(texts::settings::DARK_MODE, SETTINGS, Screen::Settings, keys::DARK_MODE),
     entry(texts::settings::SCREEN_BRIGHTNESS, SETTINGS, Screen::Settings, keys::BRIGHTNESS),
@@ -73,13 +71,9 @@ pub const ENTRIES: &[Entry] = &[
     entry(texts::settings::ADB, SETTINGS, Screen::Settings, keys::ADB),
     entry(page::LANGUAGE, SETTINGS, Screen::Language, keys::LANGUAGE),
     entry(page::TIME_ZONE, SETTINGS, Screen::TimeZone, keys::TIME_ZONE),
-    // After the settings: in some languages its title holds their name,
-    // and whoever types that name looks for them.
-    entry(texts::wipe::RESET, page::WIPE, Screen::FactoryReset, keys::FACTORY_RESET),
     entry(page::REBOOT, HOME, Screen::Reboot, keys::REBOOT),
     entry(texts::slot::BOOT_SLOT, page::REBOOT, Screen::Slot, keys::SLOT),
     entry(page::ABOUT, SETTINGS, Screen::About, keys::ABOUT),
-    entry(page::SKYWARD_UPDATE, SETTINGS, Screen::SkywardUpdate, keys::SKYWARD_UPDATE),
     entry(page::SPECS, texts::search::IN_ABOUT, Screen::Specs, keys::SPECS),
     entry(page::LICENSE, texts::search::IN_SPECS, Screen::License, keys::LICENSE),
     entry(page::FONTS, texts::search::IN_SPECS, Screen::FontLicense, keys::FONTS),
@@ -186,8 +180,6 @@ mod tests {
     fn skyward_is_updated_from_its_own_page() {
         assert_eq!(titles("skyward"), ["Skyward 更新"]);
         assert_eq!(titles("gengxin"), ["系统更新", "Skyward 更新"]);
-        assert_eq!(titles("hfccsz"), ["恢复出厂设置"]);
-        assert_eq!(titles("设置"), ["设置", "恢复出厂设置"], "the settings come before a title that holds their name");
         assert!(find_on("skyward", Lang::Hans, |s| s != Screen::SkywardUpdate).is_empty());
     }
 

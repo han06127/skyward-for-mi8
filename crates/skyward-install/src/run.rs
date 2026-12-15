@@ -820,10 +820,12 @@ fn flash_image(ctx: &mut Context, image: &Image, file_name: Option<&str>) -> Res
         }
     }
     let dir = Path::new(skyward_block::BY_NAME);
-    let slot = skyward_vab::current_slot()?.unwrap_or(Slot::A);
-    // A super that does not read lists no partition to write into. A phone
-    // with one slot has no super at all, so there are no logical ones either.
-    let rooms = match skyward_vab::current_slot()? {
+    // A phone whose partitions carry no slot suffix has each one once, and
+    // an image of one goes to the single device its name gives.
+    let slot = skyward_vab::current_slot()?;
+    // A super that does not read lists no partition to write into; a phone
+    // without one has no logical partitions to list.
+    let rooms = match slot {
         Some(slot) => skyward_vab::slot_rooms(slot).unwrap_or_else(|e| {
             let _ = kmsg(&format!("install: super lists no logical partitions: {e:#}"));
             Vec::new()
@@ -865,18 +867,16 @@ fn flash_image(ctx: &mut Context, image: &Image, file_name: Option<&str>) -> Res
         Place::Single => {
             ensure!(slots.is_empty(), "{partition} is in no slot, and was sent to {slots:?}");
             let device = dir.join(&partition);
+            // Only a whole super is checked against its own metadata: a boot
+            // or filesystem image's first bytes are not one.
             if image.kind == ImageKind::Super {
                 image::check_super(&mut image::Expanded::new(&mut file, layout), skyward_block::size_bytes(&device)?)?;
-                detach_once(ctx)?;
-                write_image(ctx, &mut file, layout, &[device], false)?;
-            } else {
-                // A one-slot phone's boot, recovery, system and vendor images
-                // go to their plain-named partition, the same way slotted
-                // ones do (a signed image keeps its footer at the end).
-                write_unmounted(ctx, &mut file, layout, std::slice::from_ref(&device))?;
             }
+            detach_once(ctx)?;
+            write_image(ctx, &mut file, layout, &[device], false)?;
         }
         Place::Logical => {
+            let slot = slot.context("a logical partition needs a slot")?;
             ensure!(slots == [slot], "{partition} is a logical partition of slot {slot:?}, and was sent to {slots:?}");
             skyward_vab::can_remake(slot, &partition, layout.size)?;
             detach_once(ctx)?;

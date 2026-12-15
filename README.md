@@ -310,3 +310,5 @@ for two texts that run into each other.
 
 [AGPL-3.0-or-later](LICENSE)
 
+
+> **署名**：dipper 迭代树源码来自酷安 @会搞机的小孩（@Chan___）；上游 Skyward 作者 Kirk Lin（kirlkin/skyward，GPL-3.0）。

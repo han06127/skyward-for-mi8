@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 #[cfg(target_os = "android")]
 mod backup;
 
+#[cfg(target_os = "android")]
 mod static_mount;
 #[cfg(target_os = "android")]
 mod decrypt;

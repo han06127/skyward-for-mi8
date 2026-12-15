@@ -474,6 +474,26 @@ fn in_both_slots(dir: &Path) -> Result<Vec<String>> {
     Ok(names)
 }
 
+/// The partitions a phone without slots has, every link in `dir` whose
+/// name carries no slot suffix, the data partition aside: an image of
+/// nothing in particular is not offered to it.
+fn in_single(dir: &Path) -> Result<Vec<String>> {
+    let mut names = Vec::new();
+    for entry in std::fs::read_dir(dir).with_context(|| format!("list {}", dir.display()))? {
+        let entry = entry.with_context(|| format!("list {}", dir.display()))?;
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        if name.ends_with(Slot::A.suffix()) || name.ends_with(Slot::B.suffix()) || name == "userdata" {
+            continue;
+        }
+        if entry.path().is_symlink() {
+            names.push(name.to_string());
+        }
+    }
+    names.sort_unstable();
+    Ok(names)
+}
+
 /// The partitions of this phone an image of `kind` can go to, those the
 /// image points to first and the likeliest of them before the others:
 /// `named` is the partition its file is named for, where the file has a
@@ -496,9 +516,9 @@ pub fn targets(kind: ImageKind, named: Option<&str>, dir: &Path, logical: &[Stri
         }
         Ok(true)
     };
-    // A phone that boots one slot only keeps a partition under its plain
-    // name: it is written whole, as one the phone has once.
-    let plain = |name: &str| -> Result<bool> {
+    // A partition the phone has once, with no slot suffix, as every
+    // partition of a phone without slots is.
+    let single = |name: &str| -> Result<bool> {
         let path = dir.join(name);
         path.try_exists().with_context(|| format!("look for {}", path.display()))
     };
@@ -508,7 +528,7 @@ pub fn targets(kind: ImageKind, named: Option<&str>, dir: &Path, logical: &[Stri
             for name in kind.partitions() {
                 if slotted(name)? {
                     found.push(Target { name: name.to_string(), place: Place::Slotted, likely: true });
-                } else if plain(name)? {
+                } else if single(name)? {
                     found.push(Target { name: name.to_string(), place: Place::Single, likely: true });
                 }
             }
@@ -526,14 +546,23 @@ pub fn targets(kind: ImageKind, named: Option<&str>, dir: &Path, logical: &[Stri
             if let Some(named) = named {
                 if slotted(named)? {
                     found.push(Target { name: named.to_string(), place: Place::Slotted, likely: true });
-                } else if plain(named)? {
-                    found.push(Target { name: named.to_string(), place: Place::Single, likely: true });
                 } else if logical.iter().any(|name| name == named) {
                     found.push(Target { name: named.to_string(), place: Place::Logical, likely: true });
+                } else if single(named)? {
+                    found.push(Target { name: named.to_string(), place: Place::Single, likely: true });
                 }
             }
             if kind == ImageKind::Other && named.is_none() {
-                found.extend(in_both_slots(dir)?.into_iter().map(|name| Target { name, place: Place::Slotted, likely: false }));
+                let mut names = in_both_slots(dir)?;
+                let slotted: Vec<String> = names.clone();
+                names.extend(in_single(dir)?.into_iter().filter(|n| !slotted.contains(n)));
+                found.extend(names.into_iter().map(|name| {
+                    let place = match slotted.contains(&name) {
+                        true => Place::Slotted,
+                        false => Place::Single,
+                    };
+                    Target { name, place, likely: false }
+                }));
             }
             if matches!(kind, ImageKind::Filesystem(_)) || named.is_none() {
                 let rest: Vec<&String> = logical.iter().filter(|name| !found.iter().any(|t| t.name == **name)).collect();

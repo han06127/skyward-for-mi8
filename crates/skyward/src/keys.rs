@@ -41,7 +41,53 @@ pub fn found(slot: skyward_vab::Slot, libraries: Option<&Path>) -> Result<Found>
         name(&unnamed)?;
         phone = read(slot, libraries)?;
     }
+    let mut programs = phone.programs.iter().filter(|p| p.name.contains("hwservice") || p.name.contains("keymaster") || p.name.contains("gatekeeper")).map(|p| p.name.clone()).collect::<Vec<_>>();
+    programs.sort();
+    let _ = skyward_sys::kmsg(&format!("phone scripts: {} programs, keys programs {programs:?}", phone.programs.len()));
     Ok(Found { described: phone.told_of(), steps: secure::steps(&phone) })
+}
+
+/// What the partitions of a phone without slots say: the same reading as
+/// [`found`], of the partitions the recovery mounted where they are.
+pub fn found_static(
+    mounts: &[skyward_vab::Mounted],
+    properties: std::collections::HashMap<String, String>,
+    libraries: Option<&Path>,
+) -> Result<Found> {
+    let mut phone = read_static(mounts, properties, libraries)?;
+    let unnamed = naming::steps(&phone)?;
+    if !unnamed.is_empty() {
+        name(&unnamed)?;
+        // 属性在命令跑完之后可能变了，重读一次。
+        phone = read_static(mounts, skyward_info::props_from(&mounts.iter().map(|m| (m.partition.clone(), m.mount_point.clone())).collect::<Vec<_>>())?, libraries)?;
+    }
+    let mut programs = phone.programs.iter().filter(|p| p.name.contains("hwservice") || p.name.contains("keymaster") || p.name.contains("gatekeeper")).map(|p| p.name.clone()).collect::<Vec<_>>();
+    programs.sort();
+    let _ = skyward_sys::kmsg(&format!("phone scripts: {} programs, keys programs {programs:?}", phone.programs.len()));
+    Ok(Found { described: phone.told_of(), steps: secure::steps(&phone) })
+}
+
+/// A phone without slots, as its mounted partitions describe it.
+fn read_static(
+    mounts: &[skyward_vab::Mounted],
+    properties: std::collections::HashMap<String, String>,
+    libraries: Option<&Path>,
+) -> Result<Phone> {
+    // 【已修改】上游只读 system_ext/vendor/odm，因为它把 hwservicemanager 放在
+    // system_ext；dipper 没有 system_ext，它的程序都在 system 分区里，所以这里
+    // 连同 system 一起读。
+    const STATIC: [&str; 4] = ["system", "system_ext", "vendor", "odm"];
+    let mut partitions = Vec::new();
+    for name in STATIC {
+        if let Some(m) = mounts.iter().find(|m| m.partition == name) {
+            // 非 system-as-root 的机型（dipper）里，system 分区的内容还在它自己的
+            // `system/` 子目录下；脚本和程序都从那里读、从那里起。
+            let nested = m.mount_point.join("system");
+            let at = if name == "system" && nested.is_dir() { &nested } else { &m.mount_point };
+            partitions.push(Partition { name: name.to_string(), mounted: at.clone(), at: at.clone() });
+        }
+    }
+    Phone::read(partitions, properties, libraries)
 }
 
 /// The phone as the partitions of the slot's installed system describe it,

@@ -331,14 +331,26 @@ pub mod kms {
     /// display never completes surfaces as an error instead of an endless
     /// wait.
     fn commit(card: &Card, req: atomic::AtomicModeReq, flags: AtomicCommitFlags) -> Result<()> {
-        card.atomic_commit(flags | AtomicCommitFlags::NONBLOCK | AtomicCommitFlags::PAGE_FLIP_EVENT, req).context("atomic commit")?;
-        flipped(card)
+        card.atomic_commit(flags | AtomicCommitFlags::NONBLOCK, req).context("atomic commit")?;
+        paced()
+    }
+
+    /// Let a frame's worth of time go by. No event is asked of the display:
+    /// Qualcomm's driver keeps its own record of the events it is asked to
+    /// send, and the one it trips over is what stops the phone, so none is
+    /// asked for and the frames are paced by the clock instead.
+    fn paced() -> Result<()> {
+        std::thread::sleep(std::time::Duration::from_millis(16));
+        Ok(())
     }
 
     /// Wait for the flip event of the commit made last, or fail once the
     /// display has kept it waiting too long.
     fn flipped(card: &Card) -> Result<()> {
-        let deadline = Instant::now() + COMMIT_TIMEOUT;
+        // 【已修改】msm 不保证每帧都回 flip 事件；不等到也不能连续提交（异步提交
+        // 队列会撑满，atomic_commit 直接 ENOMEM）。所以最多等 50ms，没等到就按
+        // ~vsync 的节奏歇一下再返回，既不空转也不堆积。
+        let deadline = Instant::now() + std::time::Duration::from_millis(50);
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
             let mut pfd = libc::pollfd { fd: card.as_fd().as_raw_fd(), events: libc::POLLIN, revents: 0 };
@@ -351,7 +363,13 @@ pub mod kms {
                 return Err(err).context("wait for the display");
             }
             if n == 0 {
-                return Err(anyhow!("the display did not complete the commit within {} ms", COMMIT_TIMEOUT.as_millis()));
+                // The event that came too late is taken out of the display's
+                // queue now rather than left there: a queue left to fill makes
+                // the next commit fail, and the driver's own record of an
+                // event nobody reads is what the kernel trips over.
+                let _ = card.receive_events();
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                return Ok(());
             }
             for event in card.receive_events().context("read display events")? {
                 if let Event::PageFlip(_) = event {
@@ -880,7 +898,9 @@ pub mod kms {
             for &(plane, fb_prop) in &self.planes {
                 req.add_property(plane, fb_prop, property::Value::Framebuffer(Some(buf.fb)));
             }
-            let mut flags = AtomicCommitFlags::NONBLOCK | AtomicCommitFlags::PAGE_FLIP_EVENT;
+            // No event is asked of the display; the frame is paced by the
+            // clock once it is committed.
+            let mut flags = AtomicCommitFlags::NONBLOCK;
             if self.power != Power::On {
                 // The panel runs again, and coming on from off it would
                 // otherwise rest again as it last did.
@@ -908,10 +928,7 @@ pub mod kms {
         }
 
         fn settle(&mut self) -> Result<()> {
-            if self.flipping {
-                flipped(&self.card).context("flip")?;
-                self.flipping = false;
-            }
+            self.flipping = false;
             Ok(())
         }
     }

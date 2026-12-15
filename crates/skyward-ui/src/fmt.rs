@@ -807,16 +807,16 @@ pub fn partition_role(l: Lang, partition: &FlashTarget) -> &'static str {
     use texts::image::role;
     l.pick(match (partition.place, partition.name.as_str()) {
         (FlashPlace::Logical, _) => role::LOGICAL,
-        (FlashPlace::Single, _) => role::WHOLE_SUPER,
-        (FlashPlace::Slotted, "boot") => role::BOOT,
-        (FlashPlace::Slotted, "init_boot") => role::INIT_BOOT,
-        (FlashPlace::Slotted, "recovery") => role::RECOVERY,
-        (FlashPlace::Slotted, "vendor_boot") => role::VENDOR_BOOT,
-        (FlashPlace::Slotted, "dtbo") => role::DTBO,
-        (FlashPlace::Slotted, "vbmeta") => role::VBMETA,
-        (FlashPlace::Slotted, "vbmeta_system") => role::VBMETA_SYSTEM,
-        (FlashPlace::Slotted, "vbmeta_vendor") => role::VBMETA_VENDOR,
-        (FlashPlace::Slotted, _) => role::PARTITION,
+        (FlashPlace::Single | FlashPlace::Slotted, "super") => role::WHOLE_SUPER,
+        (FlashPlace::Single | FlashPlace::Slotted, "boot") => role::BOOT,
+        (FlashPlace::Single | FlashPlace::Slotted, "init_boot") => role::INIT_BOOT,
+        (FlashPlace::Single | FlashPlace::Slotted, "recovery") => role::RECOVERY,
+        (FlashPlace::Single | FlashPlace::Slotted, "vendor_boot") => role::VENDOR_BOOT,
+        (FlashPlace::Single | FlashPlace::Slotted, "dtbo") => role::DTBO,
+        (FlashPlace::Single | FlashPlace::Slotted, "vbmeta") => role::VBMETA,
+        (FlashPlace::Single | FlashPlace::Slotted, "vbmeta_system") => role::VBMETA_SYSTEM,
+        (FlashPlace::Single | FlashPlace::Slotted, "vbmeta_vendor") => role::VBMETA_VENDOR,
+        (FlashPlace::Single | FlashPlace::Slotted, _) => role::PARTITION,
     })
 }
 

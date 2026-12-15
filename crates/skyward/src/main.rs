@@ -62,6 +62,7 @@ struct Cli {
 #[derive(Subcommand)]
 enum Cmd {
     /// 【诊断】问手机的钥匙服务（旧的 HIDL 布局）它自己是什么。
+    #[cfg(target_os = "android")]
     KmInfo,
     /// Print what the About page shows, plus a partition summary.
     Info {
@@ -266,6 +267,7 @@ fn main() -> Result<()> {
         std::process::exit(code);
     }
     match Cli::parse().cmd {
+        #[cfg(target_os = "android")]
         Cmd::KmInfo => {
             let hardware = skyward_binder::driver::Binder::hardware()?;
             let keymaster = skyward_crypto::keymaster::Keymaster::open(&hardware)?;

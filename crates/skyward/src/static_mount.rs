@@ -8,6 +8,9 @@ use skyward_vab::{Mounted, Mounts};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+/// Where the phone's own data partition is mounted once it is unlocked.
+const DATA: &str = "/data";
+
 /// The partitions a recovery mounts on such a phone, in this order: the
 /// system's own read-only ones, then the writable ones it keeps settings and
 /// downloads in.
@@ -108,6 +111,11 @@ pub fn data_locked() -> bool {
 /// encrypted: mounting the raw partition would show ciphertext and could
 /// damage it, and the unlock pages mount its decrypted form themselves.
 pub fn mount_one(base: &str) -> Result<()> {
+    // 解密后 /data 挂在 /data 本身：那一行是它，已经挂上了，不用再挂，
+    // 更不能拿原始分区去盖它。
+    if base == "userdata" && mount::is_mount_point(Path::new(DATA))? {
+        return Ok(());
+    }
     let dev = device(base).with_context(|| format!("the phone has no {base} partition"))?;
     if base == "userdata" && data_encrypted() {
         bail!("userdata is encrypted; unlock it first");
@@ -117,8 +125,12 @@ pub fn mount_one(base: &str) -> Result<()> {
     mount::mount_rw(&dev, &point).map(|_| ()).with_context(|| format!("mount {base}"))
 }
 
-/// Unmount `base`, as the mount page asks.
+/// Unmount `base`, as the mount page asks. `userdata` comes off `/data`
+/// where it was unlocked and mounted there, and off `/mnt/userdata` otherwise.
 pub fn unmount_one(base: &str) -> Result<()> {
+    if base == "userdata" && mount::is_mount_point(Path::new(DATA))? {
+        return mount::umount(Path::new(DATA)).with_context(|| format!("unmount {base}"));
+    }
     mount::umount(&mount_point(base)).with_context(|| format!("unmount {base}"))
 }
 
@@ -201,17 +213,22 @@ pub fn rows(services: &[skyward_config::Service]) -> Result<Vec<skyward_ui::app:
             holders: using.into_iter().collect(),
         });
     }
-    // /data 也列出来，让挂载页说明它是加密的、要先解锁。
+    // /data 也列出来：解密后它挂在 /data 本身，没解锁时那行说它是加密的、
+    // 要先解锁。
     if device("userdata").is_some() {
-        let point = Path::new("/mnt/userdata").to_path_buf();
-        let shown = mount::visible(&point)?;
+        let raw = Path::new("/mnt/userdata").to_path_buf();
+        let data = Path::new(DATA);
+        let shown = match mount::visible(data)? {
+            Some(v) => Some((data.to_path_buf(), v)),
+            None => mount::visible(&raw)?.map(|v| (raw.clone(), v)),
+        };
         rows.push(MountRow {
             base: "userdata".to_string(),
-            point: point.display().to_string(),
+            point: shown.as_ref().map(|(p, _)| p.display().to_string()).unwrap_or_else(|| raw.display().to_string()),
             mounted: shown.is_some(),
             holders: shown
                 .as_ref()
-                .and_then(|v| holders.get(&v.device))
+                .and_then(|(_, v)| holders.get(&v.device))
                 .map(|names| names.iter().cloned().collect())
                 .unwrap_or_default(),
         });

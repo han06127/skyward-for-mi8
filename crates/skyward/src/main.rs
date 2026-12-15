@@ -5,6 +5,7 @@ use skyward_config::{ramdisk, DeviceConfig};
 use skyward_programs::secure::Started;
 use skyward_sys::{bcb, Power};
 use skyward_vab::SnapshotState;
+#[cfg(target_os = "android")]
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 

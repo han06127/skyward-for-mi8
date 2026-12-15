@@ -12,6 +12,29 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 /// The shell a recovery ramdisk carries.
 const SHELL: &str = "/system/bin/sh";
 
+/// An fd that becomes readable when the child `pid` ends. The kernel's own
+/// pidfd does it where the kernel has one (Linux 5.3 and later); an older
+/// kernel, as the phone's, gets a signalfd for SIGCHLD instead, which the
+/// recovery keeps blocked so the fd reads it.
+fn watch(pid: libc::pid_t) -> Result<OwnedFd> {
+    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
+    if fd >= 0 {
+        return Ok(unsafe { OwnedFd::from_raw_fd(fd as RawFd) });
+    }
+    // 【已修改】4.9 内核没有 pidfd；SIGCHLD 会由 shell 退出时发出，用 signalfd 读。
+    let mut mask: libc::sigset_t = unsafe { std::mem::zeroed() };
+    unsafe {
+        libc::sigemptyset(&mut mask);
+        libc::sigaddset(&mut mask, libc::SIGCHLD);
+        libc::sigprocmask(libc::SIG_BLOCK, &mask, std::ptr::null_mut());
+    }
+    let fd = unsafe { libc::signalfd(-1, &mask, libc::SFD_CLOEXEC | libc::SFD_NONBLOCK) };
+    if fd < 0 {
+        return Err(io::Error::last_os_error()).context("watch the shell");
+    }
+    Ok(unsafe { OwnedFd::from_raw_fd(fd as RawFd) })
+}
+
 /// How long a write waits for the shell to make room for what was typed.
 const WRITE_TIMEOUT_MS: i32 = 1000;
 
@@ -61,6 +84,10 @@ impl Shell {
             .stderr(Stdio::from(slave));
         unsafe {
             command.pre_exec(|| {
+                // setsid() gives the shell a session of its own for the
+                // terminal, but the session keyring, where the keys let into
+                // /data live, is inherited across it, so the shell still
+                // reads the phone's own files.
                 if libc::setsid() < 0 || libc::ioctl(0, libc::TIOCSCTTY as _, 0) < 0 {
                     return Err(io::Error::last_os_error());
                 }
@@ -68,11 +95,7 @@ impl Shell {
             });
         }
         let child = command.spawn().with_context(|| format!("start {SHELL}"))?;
-        let ended = unsafe { libc::syscall(libc::SYS_pidfd_open, child.id() as libc::pid_t, 0) };
-        if ended < 0 {
-            return Err(io::Error::last_os_error()).context("watch the shell");
-        }
-        let ended = unsafe { OwnedFd::from_raw_fd(ended as RawFd) };
+        let ended = watch(child.id() as libc::pid_t)?;
         Ok(Shell { master: File::from(master), child, ended })
     }
 

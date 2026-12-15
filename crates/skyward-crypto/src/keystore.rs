@@ -69,8 +69,14 @@ impl StoredKey {
         if version.trim() != VERSION {
             bail!("{} is written in layout {}, Skyward reads layout {VERSION}", dir.display(), version.trim());
         }
-        if dir.join(FN_STRETCHING).exists() {
-            bail!("{} was written by an Android too old for Skyward to read", dir.display());
+        // 【已修改】Android 10 用 `stretching` 记 CE 密钥的凭据拉伸参数；"nopassword"
+        // 表示这台手机没设锁屏密码，密钥仍由 keymaster 硬件包裹，可以读。只有真正的
+        // scrypt 拉伸（说明密钥被凭据包裹成 Skyward 不认识的布局）才拒绝。
+        if let Ok(stretching) = fs::read_to_string(dir.join(FN_STRETCHING)) {
+            let stretching = stretching.trim();
+            if !stretching.is_empty() && stretching != "nopassword" {
+                bail!("{} stretches its key with {stretching:?}, which Skyward does not read", dir.display());
+            }
         }
         let secdiscardable_hash = match dir.join(FN_SECDISCARDABLE).exists() {
             true => hash_with_prefix(SECDISCARDABLE_PREFIX, &read(FN_SECDISCARDABLE)?),
@@ -94,7 +100,7 @@ impl StoredKey {
 
     /// What the phone's key service says the wrapping key may be used for.
     #[cfg(target_os = "android")]
-    pub fn authorizations(&self, service: &crate::keymint::KeyMint) -> Result<Vec<(i32, i64)>> {
+    pub fn authorizations(&self, service: &crate::keys::Keys) -> Result<Vec<(i32, i64)>> {
         let blob = self.key_blob.as_ref().context("this key is wrapped by a secret, not by the key service")?;
         service.authorizations(blob, &self.app_id(&[]))
     }

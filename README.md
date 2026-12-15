@@ -6,7 +6,7 @@ Skyward 是一个用 Rust 从零写的 Android recovery（上游：[kirklin/skyw
 
 ## 下载
 
-最新镜像（64MB）：[skyward-dipper-v1.0.2merge-e8521a3.img](https://github.com/han06127/skyward-for-mi8/releases/download/dipper-v1.0.2/skyward-dipper-v1.0.2merge-e8521a3.img)
+最新镜像（64MB）：[skyward-dipper-v1.0.2merge-e8521a3.img](https://github.com/han06127/skyward-for-mi8/releases/download/skyward-0.6.0-v1.0.2/skyward-dipper-v1.0.2merge-e8521a3.img)
 
 sha256：`59adb7a0f3232286478a65315a9ec1b3604406dc3b4831feeffecd4b585cf772`
 

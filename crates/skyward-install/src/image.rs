@@ -496,12 +496,20 @@ pub fn targets(kind: ImageKind, named: Option<&str>, dir: &Path, logical: &[Stri
         }
         Ok(true)
     };
+    // A phone that boots one slot only keeps a partition under its plain
+    // name: it is written whole, as one the phone has once.
+    let plain = |name: &str| -> Result<bool> {
+        let path = dir.join(name);
+        path.try_exists().with_context(|| format!("look for {}", path.display()))
+    };
     let mut found: Vec<Target> = Vec::new();
     match kind {
         ImageKind::Boot { .. } | ImageKind::VendorBoot | ImageKind::Dtbo | ImageKind::Vbmeta => {
             for name in kind.partitions() {
                 if slotted(name)? {
                     found.push(Target { name: name.to_string(), place: Place::Slotted, likely: true });
+                } else if plain(name)? {
+                    found.push(Target { name: name.to_string(), place: Place::Single, likely: true });
                 }
             }
             if let Some(first) = named.and_then(|named| found.iter().position(|t| t.name == named)) {
@@ -518,6 +526,8 @@ pub fn targets(kind: ImageKind, named: Option<&str>, dir: &Path, logical: &[Stri
             if let Some(named) = named {
                 if slotted(named)? {
                     found.push(Target { name: named.to_string(), place: Place::Slotted, likely: true });
+                } else if plain(named)? {
+                    found.push(Target { name: named.to_string(), place: Place::Single, likely: true });
                 } else if logical.iter().any(|name| name == named) {
                     found.push(Target { name: named.to_string(), place: Place::Logical, likely: true });
                 }

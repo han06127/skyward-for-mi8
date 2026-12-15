@@ -311,4 +311,4 @@ for two texts that run into each other.
 [AGPL-3.0-or-later](LICENSE)
 
 
-> **署名**：dipper 迭代树源码来自酷安 @会搞机的小孩；技术支持 @Chan___、fynne；Skyward 上游作者 Kirk Lin（kirklin/skyward，GPL-3.0）。本分支由 han06127 维护。
+> **署名**：dipper 迭代树源码来自酷安 @会搞机的小孩；技术支持 @Chan___、fynne；Skyward 上游作者 Kirk Lin（kirklin/skyward，AGPL-3.0）。本分支由 han06127 维护。

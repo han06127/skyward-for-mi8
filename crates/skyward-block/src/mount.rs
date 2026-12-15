@@ -1,5 +1,6 @@
 use std::ffi::CString;
 use std::io;
+#[cfg(unix)]
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
@@ -115,6 +116,7 @@ pub struct Space {
 }
 
 /// The room in the filesystem that holds `path`.
+#[cfg(unix)]
 pub fn space(path: &Path) -> io::Result<Space> {
     let s = statvfs(path)?;
     // The counts are 32 bits on some hosts and 64 on the phone.
@@ -123,7 +125,14 @@ pub fn space(path: &Path) -> io::Result<Space> {
     Ok(Space { total: blocks * size, free: free * size, available: available * size })
 }
 
+/// The host-side packer never asks for free space on Windows.
+#[cfg(not(unix))]
+pub fn space(_path: &Path) -> io::Result<Space> {
+    Ok(Space { total: 0, free: 0, available: 0 })
+}
+
 /// What the kernel says of the filesystem that holds `path`.
+#[cfg(unix)]
 fn statvfs(path: &Path) -> io::Result<libc::statvfs> {
     let c = CString::new(path.as_os_str().as_bytes()).map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
     let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
@@ -164,11 +173,26 @@ mod sys {
     /// the kernel accepts, and return its name. Only the kernel's answers for
     /// "not this filesystem" move on to the next one.
     pub fn mount_ro(device: &Path, target: &Path) -> Result<&'static str> {
+        mount_with(device, target, libc::MS_RDONLY)
+    }
+
+    /// Mount `device` writable at `target`, falling back to read-only where
+    /// the filesystem refuses to open for writing, as an ext4 with a journal
+    /// it will not replay here does. Gives the filesystem's name and whether
+    /// it opened writable.
+    pub fn mount_rw(device: &Path, target: &Path) -> Result<(&'static str, bool)> {
+        match mount_with(device, target, 0) {
+            Ok(fs) => Ok((fs, true)),
+            Err(_) => Ok((mount_with(device, target, libc::MS_RDONLY)?, false)),
+        }
+    }
+
+    fn mount_with(device: &Path, target: &Path, flags: libc::c_ulong) -> Result<&'static str> {
         let (src, dst) = (cstr(device)?, cstr(target)?);
         let mut refused = Vec::new();
         for fs in FILESYSTEMS {
             let ty = CString::new(fs).expect("filesystem names hold no NUL");
-            if unsafe { libc::mount(src.as_ptr(), dst.as_ptr(), ty.as_ptr(), libc::MS_RDONLY, null()) } == 0 {
+            if unsafe { libc::mount(src.as_ptr(), dst.as_ptr(), ty.as_ptr(), flags, null()) } == 0 {
                 return Ok(fs);
             }
             let e = os_error();
@@ -551,6 +575,10 @@ mod sys {
     use std::collections::{BTreeSet, HashMap};
     use std::path::Path;
 
+    pub fn mount_rw(_device: &Path, _target: &Path) -> Result<(&'static str, bool)> {
+        bail!("this host has no partitions to mount")
+    }
+
     pub fn mount_ro(device: &Path, _target: &Path) -> Result<&'static str> {
         bail!("this host does not mount {}", device.display())
     }
@@ -621,8 +649,8 @@ mod sys {
 }
 
 pub use sys::{
-    bind, holders, holding, is_mount_point, mount, mount_ids, mount_ro, mount_ro_over, points_of, release, remount_writable, restore,
-    umount, umount_detach, umount_detach_over, umount_over, visible,
+    bind, holders, holding, is_mount_point, mount, mount_ids, mount_ro, mount_ro_over, mount_rw, points_of, release, remount_writable,
+    restore, umount, umount_detach, umount_detach_over, umount_over, visible,
 };
 
 #[cfg(test)]

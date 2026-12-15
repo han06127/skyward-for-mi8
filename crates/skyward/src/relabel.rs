@@ -63,6 +63,30 @@ pub fn rule_files(slot: Slot) -> Result<Vec<PathBuf>> {
     Ok(found)
 }
 
+/// The installed system's rules for labeling files on a phone whose
+/// partitions carry no slot suffix, each one mounted where `static_mount`
+/// puts it. Every partition that keeps rules must be mounted, and the
+/// system's own are always there.
+pub fn rule_files_static() -> Result<Vec<PathBuf>> {
+    let mut found = Vec::new();
+    for (base, file) in RULES {
+        if crate::static_mount::device(base).is_none() {
+            continue;
+        }
+        let point = crate::static_mount::mount_point(base);
+        if !skyward_block::mount::is_mount_point(&point)? {
+            return Err(Unmounted(base.into()).into());
+        }
+        let path = point.join(file);
+        if path.exists() {
+            found.push(path);
+        }
+    }
+    let system = crate::static_mount::mount_point("system").join(RULES[0].1);
+    ensure!(found.first() == Some(&system), "the system keeps no rules at {}", system.display());
+    Ok(found)
+}
+
 #[repr(C)]
 struct SelinuxOpt {
     kind: c_int,

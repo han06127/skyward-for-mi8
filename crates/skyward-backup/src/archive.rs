@@ -692,19 +692,28 @@ fn records(entry: &mut tar::Entry<impl Read>) -> Result<Records> {
     let mut r = Records::default();
     let Some(extensions) = entry.pax_extensions()? else { return Ok(r) };
     for ext in extensions {
-        let ext = ext?;
-        let key = ext.key()?;
+        // An xattr value holding a newline makes the rest of the pax data
+        // unparseable (an older build wrote such records). Keep whatever was
+        // read so far instead of failing the whole restore.
+        let Ok(ext) = ext else { break };
+        let Ok(key) = ext.key() else { break };
         let value = ext.value_bytes();
-        if let Some(name) = key.strip_prefix(XATTR) {
-            r.xattrs.push((name.to_string(), value.to_vec()));
-        } else if key == PROJECT {
-            r.project = Some(std::str::from_utf8(value)?.parse()?);
-        } else if key == INHERITS {
-            r.inherits = value == b"1";
-        } else if key == KEY_ROOT {
-            r.key_root = value == b"1";
-        } else if key == MTIME {
-            r.mtime = Some(time(std::str::from_utf8(value)?)?);
+        let parsed = (|| -> Result<()> {
+            if let Some(name) = key.strip_prefix(XATTR) {
+                r.xattrs.push((name.to_string(), value.to_vec()));
+            } else if key == PROJECT {
+                r.project = Some(std::str::from_utf8(value)?.parse()?);
+            } else if key == INHERITS {
+                r.inherits = value == b"1";
+            } else if key == KEY_ROOT {
+                r.key_root = value == b"1";
+            } else if key == MTIME {
+                r.mtime = Some(time(std::str::from_utf8(value)?)?);
+            }
+            Ok(())
+        })();
+        if parsed.is_err() {
+            break;
         }
     }
     Ok(r)

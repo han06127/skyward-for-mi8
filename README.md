@@ -1,11 +1,11 @@
 ﻿![Skyward Recovery](assets/hero.jpg)
 
-# Skyward
+# Skyward for MI 8
 
 > **Fork 说明：小米8（dipper）构建**
 > 本 fork 基于酷安 @会搞机的小孩 的 dipper 迭代树（v1.0.2 源码），加入以下修复：
 > 未加密 data 备份、pax 读写容错、ENOTTY 容忍、A-only 刷镜像（无 A/B 槽位）。
-> 构建产物：[skyward-dipper-v1.0.2merge-e8521a3.img](https://github.com/han06127/skyward/releases/download/dipper-v1.0.2/skyward-dipper-v1.0.2merge-e8521a3.img)
+> 构建产物：[skyward-dipper-v1.0.2merge-e8521a3.img](https://github.com/han06127/skyward-for-mi8/releases/download/dipper-v1.0.2/skyward-dipper-v1.0.2merge-e8521a3.img)
 > 署名：dipper 迭代树源码来自酷安 @会搞机的小孩；技术支持 @Chan___、fynne；Skyward 上游作者 Kirk Lin（kirklin/skyward，AGPL-3.0）。本分支由 han06127 维护。
 
 English | [简体中文](README.zh-CN.md)

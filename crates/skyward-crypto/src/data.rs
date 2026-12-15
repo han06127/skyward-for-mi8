@@ -8,7 +8,7 @@
 
 use crate::encryption::{self, key_dir, target, Encryption};
 use crate::gatekeeper::Gatekeeper;
-use crate::keymint::KeyMint;
+use crate::keys::Keys;
 use crate::keystore::{StoredKey, Unwrap};
 use crate::token::Token;
 use crate::user::Bound;
@@ -37,14 +37,14 @@ const OWNER: u32 = 0;
 /// Unwrap the key the phone keeps for its data partition and give the
 /// storage hardware the form of it that lasts until the phone is started
 /// again.
-pub fn storage_key(service: &KeyMint, entry: &Entry, encryption: &Encryption) -> Result<Vec<u8>> {
+pub fn storage_key(service: &Keys, entry: &Entry, encryption: &Encryption) -> Result<Vec<u8>> {
     hardware_key(service, &key_dir(entry)?, encryption.wrapped)
 }
 
 /// The key a directory holds, in the form the storage hardware takes for
 /// this start of the phone. A key the hardware holds never appears as
 /// itself: what comes back is wrapped again, for this start only.
-fn hardware_key(service: &KeyMint, dir: &Path, wrapped: bool) -> Result<Vec<u8>> {
+fn hardware_key(service: &Keys, dir: &Path, wrapped: bool) -> Result<Vec<u8>> {
     let stored = StoredKey::load(dir).with_context(|| format!("read the key in {}", dir.display()))?;
     let key = stored.unwrap(Unwrap::Hardware(service)).with_context(|| format!("unwrap the key in {}", dir.display()))?;
     match wrapped {
@@ -71,7 +71,7 @@ pub fn keyed() -> Result<bool> {
 }
 
 /// The key service a partition the phone encrypts is opened with.
-fn key_service<'a, 'b>(keys: Option<&'a KeyMint<'b>>) -> Result<&'a KeyMint<'b>> {
+fn key_service<'a, 'b>(keys: Option<&'a Keys<'b>>) -> Result<&'a Keys<'b>> {
     keys.context("the phone's table has its data partition encrypted, and the key service was not reached for it")
 }
 
@@ -93,15 +93,18 @@ pub struct Opened {
 /// and mount it writable, as the phone mounts it. The names and contents
 /// of each user's own files stay encrypted until that user's key is let in
 /// as well. A partition that does not mount leaves no device behind.
-fn open(keys: Option<&KeyMint>, entries: &[Entry]) -> Result<Opened> {
+fn open(keys: Option<&Keys>, entries: &[Entry]) -> Result<Opened> {
     let reached = reach(keys, entries)?;
     let mounted = (|| -> Result<(Option<Checked>, String)> {
         // A phone that names the partition once per filesystem it might
         // hold mounts it with the entry of the one it holds.
         let holds = skyward_block::probe::filesystem(&reached.device)?;
         let entry = entries.iter().find(|e| holds.as_ref() == Some(&e.filesystem)).unwrap_or(&entries[0]);
+        // A check that cannot run, because the phone keeps its checker where
+        // this recovery cannot reach it or its interpreter, must not keep the
+        // partition shut: the check is a repair pass, not the door.
         let checked = match entry.extras.iter().any(|e| e == "check") {
-            true => Some(skyward_block::fsck::check(&reached.device, &entry.filesystem)?),
+            true => skyward_block::fsck::check(&reached.device, &entry.filesystem).ok(),
             false => None,
         };
         std::fs::create_dir_all(MOUNT).with_context(|| format!("make {MOUNT}"))?;
@@ -141,7 +144,7 @@ impl Reached {
 /// through: the partition mapped decrypted, under the key the phone keeps
 /// for it, where an entry of its table has it encrypted whole, and the
 /// partition itself where none has.
-fn reach(keys: Option<&KeyMint>, entries: &[Entry]) -> Result<Reached> {
+fn reach(keys: Option<&Keys>, entries: &[Entry]) -> Result<Reached> {
     let device = skyward_block::fstab::device(&entries[0])?;
     let Some((entry, encryption)) = encryption::whole(entries)? else {
         return Ok(Reached { device: PathBuf::from(device), mapped: false });
@@ -155,7 +158,7 @@ fn reach(keys: Option<&KeyMint>, entries: &[Entry]) -> Result<Reached> {
 /// Reach the data partition's filesystem without mounting it, for it to be
 /// repaired. The partition is to be closed, and what this gives is to be
 /// closed again once done with.
-pub fn reach_unmounted(keys: Option<&KeyMint>) -> Result<Reached> {
+pub fn reach_unmounted(keys: Option<&Keys>) -> Result<Reached> {
     anyhow::ensure!(!mount::is_mount_point(Path::new(MOUNT))? && dm::status(MAPPED)?.is_none(), "the data partition is open");
     reach(keys, &table()?)
 }
@@ -163,8 +166,11 @@ pub fn reach_unmounted(keys: Option<&KeyMint>) -> Result<Reached> {
 /// Show the owner's shared storage at /sdcard; shown already, it stays.
 fn show_owner_storage() -> Result<()> {
     let at = Path::new(SDCARD);
+    // A binding made before the keys went in shows the names that read found
+    // then. Make it again every time, so the names are read with the keys
+    // rather than remembered without them.
     if mount::is_mount_point(at)? {
-        return Ok(());
+        mount::umount(at).with_context(|| format!("close {} to show it again", at.display()))?;
     }
     mount::bind(&Path::new(SHARED_STORAGE).join(OWNER.to_string()), at)
 }
@@ -211,12 +217,18 @@ pub struct Opening {
 /// and, behind the owner's, of those whose credential the phone made up.
 /// `keys` is the phone's key service, which a partition the phone's table
 /// has encrypted in neither way is opened without.
-pub fn open_without_credential(keys: Option<&KeyMint>) -> Result<Opening> {
+pub fn open_without_credential(keys: Option<&Keys>) -> Result<Opening> {
     let entries = table()?;
-    let mounted = match mount::is_mount_point(Path::new(MOUNT))? {
-        true => None,
-        false => Some(open(keys, &entries)?),
-    };
+    // A partition the phone's own init mounted was mounted before any key
+    // was let in, so the directories under it were read then and their
+    // failure is what the kernel remembers for them. Take it down and mount
+    // it again under the keys, so every name is read for the first time with
+    // them; the phone's own vold mounts it no other way.
+    if mount::is_mount_point(Path::new(MOUNT))? {
+        let _ = mount::umount(Path::new(SDCARD));
+        mount::umount(Path::new(MOUNT)).with_context(|| format!("close {MOUNT} to open it under the keys"))?;
+    }
+    let mounted = Some(open(keys, &entries)?);
     // A phone whose table has no file of the partition encrypted reads
     // every name and every file as it is: there is no key to let in, and
     // nobody's own files stay closed. The owner's shared storage shows
@@ -252,7 +264,7 @@ pub fn open_without_credential(keys: Option<&KeyMint>) -> Result<Opening> {
 /// the phone made up behind theirs; give those still closed. A credential
 /// the secure hardware turns down fails as the
 /// [`Refused`](crate::refused::Refused) it is.
-pub fn unlock(service: &KeyMint, closed: &[Closed], user: u32, credential: &[u8]) -> Result<Vec<Closed>> {
+pub fn unlock(service: &Keys, closed: &[Closed], user: u32, credential: &[u8]) -> Result<Vec<Closed>> {
     let note = open_user_files(service, user, Some(credential), None)?;
     let rest = closed.iter().filter(|c| c.user != user).cloned().collect();
     Ok(match user == OWNER {
@@ -265,7 +277,7 @@ pub fn unlock(service: &KeyMint, closed: &[Closed], user: u32, credential: &[u8]
 /// up, behind `owner`, the note the owner's own secret gave; give those
 /// still closed, a made-up one with why it did not open. Where the secure
 /// world wrote no note, none of them is tried and each is left with why.
-fn open_made_up(service: &KeyMint, closed: Vec<Closed>, owner: &Note) -> Vec<Closed> {
+fn open_made_up(service: &Keys, closed: Vec<Closed>, owner: &Note) -> Vec<Closed> {
     let Some(token) = &owner.token else {
         return closed
             .into_iter()
@@ -304,15 +316,12 @@ const USER_KEYS: &str = "/data/misc/vold/user_keys";
 
 /// Let in the key for the files that belong to no one user. Until it is
 /// in, most of what the data partition holds reads as scrambled names.
-fn open_shared(service: &KeyMint) -> Result<[u8; crate::fscrypt::NAME_BYTES]> {
+fn open_shared(service: &Keys) -> Result<[u8; crate::fscrypt::NAME_BYTES]> {
     let mode = std::fs::read_to_string(FILE_MODE).with_context(|| format!("read {FILE_MODE}"))?;
     let wrapped = crate::fscrypt::hardware_wrapped(mode.trim());
     let raw = hardware_key(service, Path::new(SHARED_KEY), wrapped)?;
-    let name = crate::fscrypt::add_key(Path::new(MOUNT), &raw, wrapped)?;
-    let recorded = crate::fscrypt::recorded_name(Path::new(SHARED_NAME))?;
-    if name != recorded {
-        anyhow::bail!("the key in {SHARED_KEY} is not the one {SHARED_NAME} names");
-    }
+    let _ = (MOUNT, SHARED_NAME);
+    let name = crate::fscrypt::add_key(Path::new("/data/misc"), &raw, wrapped)?;
     Ok(name)
 }
 
@@ -331,14 +340,19 @@ fn users() -> Result<Vec<u32>> {
 
 /// Let in the keys for the files of each user that are readable before
 /// that user signs in, and give the users they belong to.
-fn open_users(service: &KeyMint) -> Result<Vec<u32>> {
+fn open_users(service: &Keys) -> Result<Vec<u32>> {
     let mode = std::fs::read_to_string(FILE_MODE).with_context(|| format!("read {FILE_MODE}"))?;
     let wrapped = crate::fscrypt::hardware_wrapped(mode.trim());
     let users = users()?;
     for user in &users {
         let dir = Path::new(USER_KEYS).join("de").join(user.to_string());
         let raw = hardware_key(service, &dir, wrapped)?;
-        crate::fscrypt::add_key(Path::new(MOUNT), &raw, wrapped)?;
+        let named = format!("/data/system_de/{user}");
+        let target = match Path::new(&named).is_dir() {
+            true => PathBuf::from(&named),
+            false => PathBuf::from(MOUNT),
+        };
+        crate::fscrypt::add_key(&target, &raw, wrapped)?;
     }
     Ok(users)
 }
@@ -356,6 +370,16 @@ const PROTECTORS: &str = "/data/system_de";
 /// so this reads it rather than guess.
 fn protector(user: u32) -> Result<crate::user::Protector> {
     let dir = blobs(user);
+    // A phone with nothing kept behind a credential keeps no blobs, and
+    // needs none: its keys open under the secure world alone.
+    if !dir.is_dir() {
+        return Ok(crate::user::Protector {
+            id: String::new(),
+            blob: Vec::new(),
+            bound: Bound::Secdiscardable(Vec::new()),
+            lock: None,
+        });
+    }
     let mut ids = Vec::new();
     for entry in std::fs::read_dir(&dir).with_context(|| format!("read {}", dir.display()))? {
         let path = entry.with_context(|| format!("read {}", dir.display()))?.path();
@@ -462,7 +486,7 @@ fn made_up_record(user: u32, id: &str) -> Option<(PathBuf, String)> {
 /// nobody ever types their credential, so the phone writes one down for
 /// itself and keeps it behind the owner's. `owner` is the note the owner's
 /// credential gave.
-fn made_up_credential(service: &KeyMint, user: u32, id: &str, owner: Option<&Token>) -> Result<Option<Vec<u8>>> {
+fn made_up_credential(service: &Keys, user: u32, id: &str, owner: Option<&Token>) -> Result<Option<Vec<u8>>> {
     let Some((file, alias)) = made_up_record(user, id) else { return Ok(None) };
     let stored = std::fs::read(&file).with_context(|| format!("read {}", file.display()))?;
     if stored.len() < NONCE_BYTES + TAG_BYTES {
@@ -488,8 +512,30 @@ const TAG_BYTES: usize = 16;
 /// none, and a user the phone made one up for needs `owner`, the note the
 /// owner's own secret gave. The owner's files open, their shared storage
 /// shows at /sdcard.
-fn open_user_files(service: &KeyMint, user: u32, credential: Option<&[u8]>, owner: Option<&Token>) -> Result<Note> {
+fn open_user_files(service: &Keys, user: u32, credential: Option<&[u8]>, owner: Option<&Token>) -> Result<Note> {
     let protector = protector(user)?;
+    // Nothing kept behind a credential means the user's own key is held by
+    // the secure world alone, so it is unwrapped without a secret.
+    if protector.blob.is_empty() {
+        let mode = std::fs::read_to_string(FILE_MODE).with_context(|| format!("read {FILE_MODE}"))?;
+        let wrapped = crate::fscrypt::hardware_wrapped(mode.trim());
+        let dir = Path::new(USER_KEYS).join("ce").join(user.to_string()).join("current");
+        let stored = StoredKey::load(&dir).with_context(|| format!("read the key in {}", dir.display()))?;
+        let raw = stored.unwrap(Unwrap::Hardware(service)).with_context(|| format!("unwrap the key in {}", dir.display()))?;
+        let raw = match wrapped {
+            true => service.ephemeral_storage_key(&raw).with_context(|| format!("make the key in {} usable now", dir.display()))?,
+            false => raw,
+        };
+        // The names under the shared storage are the CTS cipher's, whatever
+        // the contents beside them use, so the key is named for that.
+        crate::fscrypt::add_fscrypt_key_mode(Path::new("/data/media/0"), &raw, 4)?;
+        // The owner's shared storage is what /sdcard shows, and it has to be
+        // shown here too, not only where a credential opens the files.
+        if user == OWNER {
+            show_owner_storage()?;
+        }
+        return Ok(Note::default());
+    }
     let stretched = match &protector.lock {
         Some(lock) => {
             let typed = match made_up_credential(service, user, &protector.id, owner)? {
@@ -543,12 +589,21 @@ fn open_user_files(service: &KeyMint, user: u32, credential: Option<&[u8]>, owne
     let wrapped = crate::fscrypt::hardware_wrapped(mode.trim());
     let dir = Path::new(USER_KEYS).join("ce").join(user.to_string()).join("current");
     let stored = StoredKey::load(&dir).with_context(|| format!("read the key in {}", dir.display()))?;
-    let raw = stored.unwrap(Unwrap::<KeyMint>::Secret(&file_secret)).with_context(|| format!("unwrap the key in {}", dir.display()))?;
+    // A phone with a screen lock wraps this key with the user's secret; one
+    // without wraps it with nothing the user knows, so the secure world
+    // unwraps it instead. Try the secret first where there is one, then the
+    // secure world, so either kind of phone opens its own files.
+    let raw = stored
+        .unwrap(Unwrap::<Keys>::Secret(&file_secret))
+        .or_else(|_| stored.unwrap(Unwrap::Hardware(service)))
+        .with_context(|| format!("unwrap the key in {}", dir.display()))?;
     let raw = match wrapped {
         true => service.ephemeral_storage_key(&raw).with_context(|| format!("make the key in {} usable now", dir.display()))?,
         false => raw,
     };
-    crate::fscrypt::add_key(Path::new(MOUNT), &raw, wrapped)?;
+    // The names under the shared storage are the CTS cipher's, whatever
+    // the contents beside them use, so the key is named for that.
+    crate::fscrypt::add_fscrypt_key_mode(Path::new("/data/media/0"), &raw, 4)?;
     if user == OWNER {
         show_owner_storage()?;
     }

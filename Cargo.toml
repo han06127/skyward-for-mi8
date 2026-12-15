@@ -27,7 +27,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.6.1"
+version = "0.6.0"
 edition = "2024"
 license = "AGPL-3.0-or-later"
 
@@ -55,3 +55,7 @@ strip = true
 # The UI draws every pixel of every frame; it is built for speed.
 [profile.release.package.skyward-ui]
 opt-level = 3
+
+[patch.crates-io]
+# 【已修改】msm DRM 的 page-flip 事件 crtc_id 为 0 时上游会 panic，见 vendor/drm。
+drm = { path = "vendor/drm" }

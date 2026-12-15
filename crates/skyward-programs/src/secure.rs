@@ -13,6 +13,7 @@ use std::path::Path;
 /// The key service, and the packages whose services it serves besides: it
 /// is one program behind them all.
 const KEYS: &str = "android.hardware.security.keymint.IKeyMintDevice/default";
+const KEYMASTER: (&str, &str) = ("android.hardware.keymaster", "IKeymasterDevice");
 const KEY_PACKAGES: [&str; 3] = ["android.hardware.security.keymint", "android.hardware.security.secureclock", "android.hardware.security.sharedsecret"];
 
 /// The credential service and the boot control, each by its package and
@@ -100,7 +101,9 @@ const SYSTEM_LIBRARIES: [&str; 3] = ["/mnt/system/system/lib64/bootstrap", "/mnt
 /// odm partition finds the few libraries it asks for that none of its own
 /// folders has: the ones Android lets such a program share with the
 /// system, which a recovery may not carry.
-const SHARED_LIBRARIES: [&str; 2] = ["/mnt/system/system/lib64", "/mnt/system/system/lib64/bootstrap"];
+// 【已修改】Android 10 及更早把 ICU 等系统库放进解包出来的 runtime APEX 目录
+// （如 com.android.runtime.release），vendor 程序也要从那里找。
+const SHARED_LIBRARIES: [&str; 3] = ["/mnt/system/system/lib64", "/mnt/system/system/lib64/bootstrap", "/mnt/system/system/apex/com.android.runtime.release/lib64"];
 
 /// The folders the program a script names `path` finds its libraries in,
 /// in the order they are looked in: those of its partition, then `bundle`,
@@ -117,6 +120,19 @@ pub(crate) fn libraries_of(path: &str, bundle: Option<&Path>) -> Vec<String> {
     };
     let bundle = bundle.map(|dir| dir.to_string_lossy().into_owned());
     own.iter().map(|l| l.to_string()).chain(bundle).chain(shared.iter().map(|l| l.to_string())).collect()
+}
+
+/// Whether a program can run in this recovery: a 32-bit one cannot, as the
+/// recovery carries no 32-bit loader. A file that is not an ELF is taken to
+/// run, as a script is.
+fn runs_here(path: &str) -> bool {
+    use std::io::Read;
+    let Ok(mut file) = std::fs::File::open(path) else { return false };
+    let mut elf = [0u8; 5];
+    if file.read_exact(&mut elf).is_err() {
+        return false;
+    }
+    elf[..4] != *b"\x7fELF" || elf[4] != 1
 }
 
 /// A program to start, with what init gives it that a recovery has to
@@ -175,18 +191,33 @@ pub fn steps(phone: &Phone) -> Result<Vec<Step>> {
     }
     for opener in OPENERS {
         if let Some(program) = named(phone, opener)? {
-            start(&mut out, started(phone, program, Ready::Nothing, Vec::new()));
+            // 【已修改】32 位的程序在 64 位 recovery 里没有 loader，跳过去而不是
+            // 让监督线程每分钟重启它一次。
+            if runs_here(&program.path) {
+                start(&mut out, started(phone, program, Ready::Nothing, Vec::new()));
+            }
         }
     }
 
-    ensure!(described(phone, Kind::Aidl, KEYS).is_some(), "the phone describes no {KEYS}");
-    let keys = behind(phone, "the key service", KEYS, |file| file.contains("keymint") && !file.contains("strongbox"))?;
-    let with_keys = |d: &Described| d.instance == INSTANCE && KEY_PACKAGES.contains(&d.package.as_str());
-    start(&mut out, started(phone, keys, Ready::Service(KEYS.into()), besides(phone, keys, KEYS, with_keys)));
-
+    // The key service: the newer keymint where the phone has it, and the
+    // older keymaster where it has not, as a phone of Android 10 or 11 has
+    // not.
+    let keys_aidl = described(phone, Kind::Aidl, KEYS).is_some();
+    let keys_kind = if keys_aidl { Kind::Aidl } else { Kind::Hidl };
     let (credentials, credentials_kind) = offered(phone, CREDENTIALS).context("the phone describes no credential service")?;
-    let (boot, boot_kind) = offered(phone, BOOT).context("the phone describes no boot control")?;
-    if credentials_kind == Kind::Hidl || boot_kind == Kind::Hidl {
+    // Boot control names the slot the bootloader starts next, which a phone
+    // without slots has none of; the recovery carries on without it.
+    let boot = offered(phone, BOOT);
+
+    // A program that registers with the hardware service directory needs
+    // the directory up before it starts, so where any of the key service,
+    // the credential service or the boot control is of the older kind, the
+    // directory starts first.
+    let ready = |name: String, kind: Kind| match kind {
+        Kind::Aidl => Ready::Service(name),
+        Kind::Hidl => Ready::HardwareService(name),
+    };
+    if keys_kind == Kind::Hidl || credentials_kind == Kind::Hidl || boot.as_ref().is_some_and(|(_, k)| *k == Kind::Hidl) {
         let directory = phone
             .programs
             .iter()
@@ -194,22 +225,31 @@ pub fn steps(phone: &Phone) -> Result<Vec<Step>> {
             .context("the phone has hardware services of the older kind, and no directory for them among the programs its scripts name")?;
         start(&mut out, started(phone, directory, Ready::Property(HARDWARE_DIRECTORY_READY), Vec::new()));
     }
-    let ready = |name: String, kind: Kind| match kind {
-        Kind::Aidl => Ready::Service(name),
-        Kind::Hidl => Ready::HardwareService(name),
-    };
+
+    if keys_aidl {
+        let keys = behind(phone, "the key service", KEYS, |file| file.contains("keymint") && !file.contains("strongbox"))?;
+        let with_keys = |d: &Described| d.instance == INSTANCE && KEY_PACKAGES.contains(&d.package.as_str());
+        start(&mut out, started(phone, keys, Ready::Service(KEYS.into()), besides(phone, keys, KEYS, with_keys)));
+    } else {
+        let (keymaster, kind) = offered(phone, KEYMASTER).context("the phone describes no key service")?;
+        let keys = behind(phone, "the key service", &keymaster, |file| file.contains("keymaster@") && !file.contains("wait_for"))?;
+        start(&mut out, started(phone, keys, ready(keymaster.clone(), kind), Vec::new()));
+    }
+
     let alone = |_: &Described| false;
-    let program = behind(phone, "the credential service", &credentials, |file| file.contains("gatekeeper"))?;
+    let program = behind(phone, "the credential service", &credentials, |file| file.contains("gatekeeper@") && !file.contains("gatekeeperd"))?;
     let registers = besides(phone, program, &credentials, alone);
-    start(&mut out, started(phone, program, ready(credentials, credentials_kind), registers));
+    start(&mut out, started(phone, program, ready(credentials.clone(), credentials_kind), registers));
 
     if described(phone, Kind::Aidl, WEAVER).is_some() {
         out.extend(weaver(phone)?);
     }
 
-    let program = behind(phone, "the boot control", &boot, |file| file.starts_with(BOOT.0))?;
-    let registers = besides(phone, program, &boot, alone);
-    start(&mut out, started(phone, program, ready(boot, boot_kind), registers));
+    if let Some((boot, boot_kind)) = boot {
+        let program = behind(phone, "the boot control", &boot, |file| file.starts_with(BOOT.0))?;
+        let registers = besides(phone, program, &boot, alone);
+        start(&mut out, started(phone, program, ready(boot, boot_kind), registers));
+    }
     Ok(out)
 }
 

@@ -810,6 +810,12 @@ fn beyond(path: &Path, meta: &fs::Metadata) -> Result<Vec<(String, Vec<u8>)>> {
             return Err(io::Error::last_os_error()).with_context(|| format!("read its attribute {name:?}"));
         }
         value.truncate(len as usize);
+        // A pax record is terminated by a newline and the reader splits on it:
+        // a value holding a newline of its own would make the whole record
+        // unreadable ("malformed pax extension"). Leave such an attribute out.
+        if value.contains(&b'\n') {
+            continue;
+        }
         out.push((format!("{XATTR}{}", String::from_utf8_lossy(raw)), value));
     }
     if meta.is_file() || meta.is_dir() {

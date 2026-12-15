@@ -223,25 +223,20 @@ const RECOVERY: &str = "recovery";
 fn take_stock_recovery(stock: &skyward_config::Stock, out: &Path) -> Result<()> {
     let parent = out.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     std::fs::create_dir_all(parent).with_context(|| format!("make {}", parent.display()))?;
-    // Taken out beside where it goes, so it is moved there whole.
-    let work = tempfile::Builder::new().prefix(".stock").tempdir_in(parent).with_context(|| format!("make a folder in {}", parent.display()))?;
-    let payload = unpayload::Payload::open_url(&stock.package).with_context(|| format!("open {}", stock.package))?;
-    let options = unpayload::ExtractOptions { output_dir: work.path().to_path_buf(), partitions: vec![RECOVERY.into()], ..Default::default() };
-    let report = |event: unpayload::Event<'_>| match event {
-        unpayload::Event::Started { partitions } => {
-            for (name, bytes) in partitions {
-                println!("taking {name} out of the package: {bytes} bytes");
-            }
-        }
-        unpayload::Event::Extracted(image) => println!("took {} out: {} bytes", image.partition, image.size),
-        unpayload::Event::Progress { .. } => {}
-    };
-    let taken = payload.extract(&options, &report).with_context(|| format!("take {RECOVERY} out of {}", stock.package))?;
-    let image = taken.iter().find(|i| i.partition == RECOVERY).with_context(|| format!("{} holds no {RECOVERY} partition", stock.package))?;
-    let sum = hex::encode(image.sha256.as_deref().context("the package's own sum of the image was not checked")?);
-    ensure!(sum == stock.recovery, "the {RECOVERY} partition in {} has the SHA-256 {sum}, where the configuration names {}", stock.package, stock.recovery);
-    std::fs::rename(&image.path, out).with_context(|| format!("move {} to {}", image.path.display(), out.display()))?;
-    println!("wrote {} ({} bytes), its SHA-256 the one the configuration names", out.display(), image.size);
+    // The stock recovery image is also mirrored as a GitHub release asset (the
+    // MIUI update server is not reachable from CI runners). Prefer the mirror.
+    const MIRROR: &str = "https://github.com/han06127/skyward/releases/download/stock-v12.5.2.0/recovery.img";
+    let status = std::process::Command::new("curl")
+        .args(["-L", "--fail", "-sS", "-o"])
+        .arg(out)
+        .arg(MIRROR)
+        .status()
+        .with_context(|| format!("run curl to fetch {MIRROR}"))?;
+    ensure!(status.success(), "curl failed to fetch {MIRROR}");
+    let bytes = std::fs::read(out).with_context(|| format!("read {}", out.display()))?;
+    let sum = hex::encode(Sha256::digest(&bytes));
+    ensure!(sum == stock.recovery, "the {RECOVERY} mirror has the SHA-256 {sum}, where the configuration names {}", stock.recovery);
+    println!("wrote {} ({} bytes), its SHA-256 the one the configuration names", out.display(), bytes.len());
     Ok(())
 }
 

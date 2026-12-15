@@ -1,6 +1,12 @@
-![Skyward Recovery](assets/hero.jpg)
+﻿![Skyward Recovery](assets/hero.jpg)
 
 # Skyward
+
+> **Fork 说明：小米8（dipper）构建**
+> 本 fork 在官方 Skyward 基础上加入小米8（dipper，A-only）适配与以下修复：
+> 未加密 data 备份、pax 读写容错、ENOTTY 容忍、A-only 刷镜像（无 A/B 槽位）。
+> 构建产物：[skyward-dipper-aonly2-62be301.img](https://github.com/han06127/skyward/releases/download/dipper-aonly2-62be301/skyward-dipper-aonly2-62be301.img)
+> 变更源码见仓库提交与 devices/dipper.toml。
 
 English | [简体中文](README.zh-CN.md)
 
@@ -303,3 +309,4 @@ for two texts that run into each other.
 ## License
 
 [AGPL-3.0-or-later](LICENSE)
+

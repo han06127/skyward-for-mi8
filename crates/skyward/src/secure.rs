@@ -125,6 +125,9 @@ pub fn prepare_hardware_directory(wanted: &[String]) -> Result<()> {
     fs::set_permissions(RECOVERY_LABELS, std::os::unix::fs::PermissionsExt::from_mode(0o755))
         .with_context(|| format!("open {RECOVERY_LABELS} to every user"))?;
     fs::copy(from, &into).with_context(|| format!("copy {} to {}", from.display(), into.display()))?;
+    // 【已修改】老机型的 recovery ramdisk 里没有 /system/etc/vintf，先建出来。
+    fs::create_dir_all(Path::new(RECOVERY_MANIFEST).parent().expect("a manifest in a directory"))
+        .with_context(|| format!("make the directory of {RECOVERY_MANIFEST}"))?;
     fs::write(RECOVERY_MANIFEST, describe_hardware(wanted)?).with_context(|| format!("write {RECOVERY_MANIFEST}"))?;
     fs::set_permissions(RECOVERY_MANIFEST, std::os::unix::fs::PermissionsExt::from_mode(0o644))
         .with_context(|| format!("let every user read {RECOVERY_MANIFEST}"))?;
@@ -172,6 +175,16 @@ fn bundle(name: &str) -> Result<Option<PathBuf>> {
         return Ok(Some(at));
     }
     let Some(file) = BUNDLE_DIRS.iter().map(|d| Path::new(d).join(format!("{name}.apex"))).find(|p| p.is_file()) else {
+        // 【已修改】Android 10 及更早把 APEX 解包成目录（如 com.android.runtime.release），
+        // 没有 .apex 文件；那个目录本身就带着 loader 和库，直接用它。
+        for d in BUNDLE_DIRS {
+            for suffix in [".release", ""] {
+                let dir = Path::new(d).join(format!("{name}{suffix}"));
+                if dir.join(BUNDLE_LOADER).is_file() {
+                    return Ok(Some(dir));
+                }
+            }
+        }
         return Ok(None);
     };
     let (offset, length) = image(&file)?;

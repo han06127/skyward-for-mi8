@@ -291,6 +291,7 @@ pub fn add_fscrypt_key_mode(dir: &Path, key: &[u8], mode: u32) -> Result<String>
 /// one made after the threads are made is seen only by the thread that made
 /// it, and a thread of its own reads the names of an encrypted folder as
 /// the scrambled ones on disk.
+#[cfg(target_os = "android")]
 pub fn ensure_session_keyring() {
     const GET_KEYRING_ID: libc::c_ulong = 0;
     /// KEY_SPEC_SESSION_KEYRING, made if the process has none yet.

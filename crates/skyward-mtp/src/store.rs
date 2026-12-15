@@ -273,29 +273,19 @@ impl Store {
                     f.watch = None;
                 }
             }
-            Raw::Appeared(wd, name) => {
+            // An encrypted folder's events carry the name the file has on
+            // disk, not the one the computer reads: a name of its own is no
+            // use to find the entry, and one taken as a new entry shows as
+            // garbage. The folder is read again instead, which sees every
+            // entry as the computer sees it and names the one that came and
+            // the one that went.
+            Raw::Appeared(wd, _) | Raw::Vanished(wd, _) => {
                 let Some(folder) = self.watch.folder(wd) else { return };
-                if self.child(folder, &name).is_some() {
-                    return;
-                }
-                let Some(path) = self.path(folder) else { return };
-                let path = path.join(&name);
-                if fs::symlink_metadata(&path).is_ok() {
-                    let h = self.add(folder, name, is_dir(&path));
-                    self.found.push(Change::Added(h));
-                }
-            }
-            Raw::Vanished(wd, name) => {
-                let Some(folder) = self.watch.folder(wd) else { return };
-                let Some(h) = self.child(folder, &name) else { return };
-                let path = self.path(h).expect("a known entry has a path");
-                if fs::symlink_metadata(&path).is_err() {
-                    self.remove(h);
-                    self.found.push(Change::Removed(h));
-                }
+                let _ = self.read(folder, true);
             }
             Raw::Written(wd, name) => {
-                if let Some(h) = self.watch.folder(wd).and_then(|folder| self.child(folder, &name)) {
+                let Some(folder) = self.watch.folder(wd) else { return };
+                if let Some(h) = self.child(folder, &name) {
                     self.found.push(Change::Written(h));
                 }
             }

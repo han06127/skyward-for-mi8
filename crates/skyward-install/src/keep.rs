@@ -39,7 +39,7 @@ impl Kept {
         let (a, image_a) = read(&image::device(dir, PARTITION, Slot::A))?;
         let (b, image_b) = read(&image::device(dir, PARTITION, Slot::B))?;
         let (held, image) = match current {
-            Slot::A => (a, image_a),
+            Slot::A | Slot::Single => (a, image_a),
             Slot::B => (b, image_b),
         };
         Ok(held.skyward.then(|| Kept { dir: dir.to_path_buf(), image, own: held.digest, before: [a, b] }))

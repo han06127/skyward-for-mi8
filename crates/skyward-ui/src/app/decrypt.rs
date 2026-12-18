@@ -238,6 +238,13 @@ impl App {
         vec![Effect::OpenData]
     }
 
+    /// The recovery opens the data partition by itself on a start whose
+    /// settings ask for it: the decrypt page says so meanwhile.
+    pub fn start_opening_data(&mut self) {
+        self.state.data = Data::Opening;
+        self.refresh();
+    }
+
     /// Send what was entered at the screen lock of the user whose own
     /// files wait. A code typed is taken as it is sent, so its dots clear
     /// while it is checked; a pattern drawn stays on the grid meanwhile.

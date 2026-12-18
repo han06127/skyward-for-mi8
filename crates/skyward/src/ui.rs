@@ -1264,6 +1264,7 @@ fn job_end(end: filework::End) -> JobEnd {
 pub fn run(cfg: &DeviceConfig, programs: &[Service], font: &Path, mono: &Path, kept: Kept, request: bcb::Request, start: Screen, dump: Option<&Path>) -> Result<()> {
     let mut pages = Pages::open(cfg, programs, font, mono, kept, request, start, dump)?;
     pages.begin()?;
+    pages.auto_open_data()?;
     // The phone sleeps while its screen is off and nothing needs it awake.
     let sleeper = Sleeper::start()?;
     // A uevent may be a charger or a computer attached or taken away: the
@@ -1659,6 +1660,16 @@ impl<'a> Pages<'a> {
             seen: None,
             drive_at: Instant::now(),
         })
+    }
+
+    /// Open the data partition by itself, as the settings ask: unless the
+    /// request that started the recovery has opened it already.
+    fn auto_open_data(&mut self) -> Result<()> {
+        if self.app.state.auto_decrypt && self.decryptor.is_none() && matches!(self.app.state.data, Data::Closed) {
+            self.app.start_opening_data();
+            self.decryptor = Some(Decryptor::start(decrypt::Job::Open)?);
+        }
+        Ok(())
     }
 
     /// Start the work the request in misc asks for, take up what an earlier

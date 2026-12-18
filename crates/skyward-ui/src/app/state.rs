@@ -54,6 +54,8 @@ pub struct State {
     pub file_transfer: bool,
     /// A computer connected over USB gets a root shell over adb.
     pub adb: bool,
+    /// Open the data partition by itself when the recovery starts.
+    pub auto_decrypt: bool,
     pub reboot: usize,
     /// What the wipe page has chosen, by place in [`WIPES`].
     pub wipe: [bool; WIPES.len()],
@@ -271,6 +273,7 @@ impl Default for State {
             vibration: SLIDER_START,
             file_transfer: true,
             adb: true,
+            auto_decrypt: true,
             reboot: 0,
             wipe: [false; WIPES.len()],
             keep_backups: true,

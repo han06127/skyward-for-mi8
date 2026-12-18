@@ -20,6 +20,8 @@ pub enum Switch {
     FileTransfer,
     /// Give a computer a root shell over adb.
     Adb,
+    /// Open the data partition by itself when the recovery starts.
+    AutoDecrypt,
     /// Compress a backup.
     Compress,
     /// Read a backup back once it is written.

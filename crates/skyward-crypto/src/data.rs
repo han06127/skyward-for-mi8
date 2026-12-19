@@ -172,7 +172,31 @@ fn show_owner_storage() -> Result<()> {
     if mount::is_mount_point(at)? {
         mount::umount(at).with_context(|| format!("close {} to show it again", at.display()))?;
     }
-    mount::bind(&Path::new(SHARED_STORAGE).join(OWNER.to_string()), at)
+    mount::bind(&Path::new(SHARED_STORAGE).join(OWNER.to_string()), at)?;
+    ensure_backup_folders();
+    Ok(())
+}
+
+/// The folders Skyward keeps its backups in on the owner's shared storage,
+/// made where they are missing, so a backup dropped into them shows on the
+/// pages at once. What fails here goes to the kernel log only: the storage
+/// shows without them.
+fn ensure_backup_folders() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = Path::new(SHARED_STORAGE).join(OWNER.to_string()).join("Skyward");
+    let backups = root.join("backups");
+    if let Err(e) = std::fs::create_dir_all(&backups) {
+        let _ = skyward_sys::kmsg(&format!("the backup folders were not made: {e:#}"));
+        return;
+    }
+    for path in [&root, &backups] {
+        if let Err(e) = std::os::unix::fs::chown(path, Some(1023), Some(1023)) {
+            let _ = skyward_sys::kmsg(&format!("the backup folder {} is not the storage's: {e}", path.display()));
+        }
+        if let Err(e) = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o770)) {
+            let _ = skyward_sys::kmsg(&format!("the backup folder {} keeps its mode: {e}", path.display()));
+        }
+    }
 }
 
 /// Close what opening the partition opened, where the recovery opened it:

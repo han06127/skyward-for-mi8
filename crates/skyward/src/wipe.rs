@@ -181,8 +181,11 @@ pub fn factory_reset(reformat: Option<String>) -> Result<Plan, Stop> {
             // `formattable` existed for data: the system will not make an
             // emptied data partition afresh, so make it here, in a filesystem
             // the table names for it.
+            // Prefer ext4: the recovery's own mke2fs can make it, while
+            // make_f2fs only the installed system has does not link in the
+            // recovery (libc++'s _Unwind_Resume missing), so f2fs is second.
             let named = fstab::read(DATA)?;
-            let fs = named.iter().find(|e| e.filesystem == "f2fs").or_else(|| named.iter().find(|e| e.filesystem == "ext4")).map(|e| e.filesystem.clone());
+            let fs = named.iter().find(|e| e.filesystem == "ext4").or_else(|| named.iter().find(|e| e.filesystem == "f2fs")).map(|e| e.filesystem.clone());
             match fs {
                 Some(fs) => Some(fs),
                 None => return Ok(Err(Refusal::NotRebuilt)),

@@ -155,7 +155,7 @@ fn failed(step: Step) -> impl FnOnce(anyhow::Error) -> Stop {
 pub struct Plan {
     data: Entry,
     cache: Option<Entry>,
-    metadata: Entry,
+    metadata: Option<Entry>,
     /// The filesystem each partition is made afresh as, where the system
     /// asked for one.
     reformat: Option<String>,
@@ -173,10 +173,24 @@ pub fn factory_reset(reformat: Option<String>) -> Result<Plan, Stop> {
             return Ok(Err(Refusal::Update(hold)));
         }
         let data = first(DATA)?;
-        if !skyward_crypto::encryption::made_afresh(&data) && reformat.is_none() {
+        let metadata = fstab::read(METADATA)?.into_iter().next();
+        let reformat = if skyward_crypto::encryption::made_afresh(&data) || reformat.is_some() {
+            reformat
+        } else if metadata.is_none() {
+            // A phone with no /metadata (dipper) has a table written before
+            // `formattable` existed for data: the system will not make an
+            // emptied data partition afresh, so make it here, in a filesystem
+            // the table names for it.
+            let named = fstab::read(DATA)?;
+            let fs = named.iter().find(|e| e.filesystem == "f2fs").or_else(|| named.iter().find(|e| e.filesystem == "ext4")).map(|e| e.filesystem.clone());
+            match fs {
+                Some(fs) => Some(fs),
+                None => return Ok(Err(Refusal::NotRebuilt)),
+            }
+        } else {
             return Ok(Err(Refusal::NotRebuilt));
-        }
-        Ok(Ok(Plan { data, cache: cache()?, metadata: first(METADATA)?, reformat }))
+        };
+        Ok(Ok(Plan { data, cache: cache()?, metadata, reformat }))
     })();
     match plan {
         Ok(Ok(plan)) => Ok(plan),
@@ -206,7 +220,8 @@ impl Plan {
     /// The parts, in the order they are erased.
     pub fn steps(&self) -> Vec<Step> {
         let cache = self.cache.as_ref().map(|_| Step::Cache);
-        std::iter::once(Step::Data).chain(cache).chain(std::iter::once(Step::Metadata)).collect()
+        let metadata = self.metadata.as_ref().map(|_| Step::Metadata);
+        std::iter::once(Step::Data).chain(cache).chain(metadata).collect()
     }
 
     /// Erase each part, telling `tell` of each as it begins. The programs
@@ -239,10 +254,12 @@ impl Plan {
             tell(Event::At(Step::Cache));
             remake_cache(cache, &made_as(cache)).map_err(failed(Step::Cache))?;
         }
-        tell(Event::At(Step::Metadata));
-        remake(&self.metadata, &made_as(&self.metadata)).map_err(failed(Step::Metadata))?;
-        if !keep_memtag_mode {
-            bcb::forget_memtag_mode(&bcb::misc()).map_err(failed(Step::Metadata))?;
+        if let Some(metadata) = &self.metadata {
+            tell(Event::At(Step::Metadata));
+            remake(metadata, &made_as(metadata)).map_err(failed(Step::Metadata))?;
+            if !keep_memtag_mode {
+                bcb::forget_memtag_mode(&bcb::misc()).map_err(failed(Step::Metadata))?;
+            }
         }
         Ok(())
     }

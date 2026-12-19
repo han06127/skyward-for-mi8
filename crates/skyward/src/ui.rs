@@ -1326,6 +1326,9 @@ struct Pages<'a> {
     /// why it did not come up goes to the kernel log and on screen.
     fastboot: bool,
     port_at: Instant,
+    /// When file transfer, whose service ended on its own (the USB port went:
+    /// ENODEV after a replug on this old kernel), last tried to start again.
+    transfer_retry_at: Instant,
     /// File transfer runs while its switch is on, and offers internal
     /// storage while that is open; one that does not start says why on
     /// screen, and the recovery carries on.
@@ -1623,6 +1626,7 @@ impl<'a> Pages<'a> {
             rested_at: None,
             fastboot,
             port_at,
+            transfer_retry_at: port_at,
             transfer,
             sideloading: false,
             misc: bcb::misc(),
@@ -1875,6 +1879,7 @@ impl<'a> Pages<'a> {
         self.decrypt_told(now)?;
         self.shell_told()?;
         self.take_in(drive_told, now)?;
+        self.retry_transfer(now)?;
         self.offer_storage(now)
     }
 
@@ -2801,9 +2806,36 @@ impl Pages<'_> {
                 Ok(()) => e,
             };
             skyward_sys::kmsg(&format!("file transfer stops: {why:#}"))?;
-            self.app.file_transfer_failed(false, &skyward_ui::fmt::transfer_stopped(self.app.state.lang, &format!("{why:#}")), now);
+            if self.app.state.file_transfer {
+                // The service ended on its own: the USB port went (on this
+                // old kernel a replug leaves the endpoint dead: ENODEV). Keep
+                // the switch on, tell the pages why, and let retry_transfer
+                // start it again once the port is back.
+                self.app.report(&skyward_ui::fmt::transfer_stopped(self.app.state.lang, &format!("{why:#}")), now);
+                self.transfer_retry_at = Instant::now();
+            } else {
+                self.app.file_transfer_failed(false, &skyward_ui::fmt::transfer_stopped(self.app.state.lang, &format!("{why:#}")), now);
+            }
         }
         Ok(())
+    }
+
+    /// File transfer whose service ended on its own (USB port gone: a replug
+    /// on this old kernel leaves the endpoint dead) starts again by itself,
+    /// with the switch left on, every few seconds until the port is back —
+    /// rather than turning the switch off and making the user turn it on.
+    fn retry_transfer(&mut self, now: u64) -> Result<()> {
+        if self.transfer.is_some()
+            || !self.app.state.file_transfer
+            || self.fastboot
+            || self.sideloading
+            || self.transfer_retry_at.elapsed() < std::time::Duration::from_secs(2)
+        {
+            return Ok(());
+        }
+        self.transfer_retry_at = Instant::now();
+        skyward_sys::kmsg("file transfer starts again after its service ended")?;
+        self.file_transfer(true, now)
     }
 }
 

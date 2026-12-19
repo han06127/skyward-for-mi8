@@ -4,6 +4,10 @@
 //! screen lock to open, and which is there before the data partition opens,
 //! in fastboot too. Skyward keeps /metadata read-only; it is writable only
 //! while a file is written.
+//!
+//! A phone without /metadata (dipper) keeps them on the persist partition
+//! instead, mounted at /mnt/persist: clearing data or cache leaves it alone,
+//! so the choices a user made survive a factory reset.
 
 use anyhow::{Context, Result};
 use skyward_block::mount;
@@ -12,15 +16,32 @@ use skyward_ui::settings::{Kept, Settings};
 use std::fs::{self, File, OpenOptions};
 use std::io::{ErrorKind, Write};
 use std::os::unix::fs::OpenOptionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 const METADATA: &str = "/metadata";
-const FOLDER: &str = "/metadata/skyward";
-const FILE: &str = "/metadata/skyward/settings.json";
+/// Where a phone without /metadata keeps the files: the persist partition,
+/// as the static mounts of this port put it.
+const PERSIST_FOLDER: &str = "/mnt/persist/skyward";
 /// The networks joined. Their passwords are in it, so it is root's alone
 /// to read and to write.
-const NETWORKS: &str = "/metadata/skyward/networks.json";
 const NETWORKS_MODE: u32 = 0o600;
+
+/// The folder the keep files live in: /metadata/skyward where the phone has
+/// a metadata partition, the persist partition where it does not.
+fn folder() -> PathBuf {
+    match own_partition() {
+        true => Path::new(METADATA).join("skyward"),
+        false => PathBuf::from(PERSIST_FOLDER),
+    }
+}
+
+fn settings_file() -> PathBuf {
+    folder().join("settings.json")
+}
+
+fn networks_file() -> PathBuf {
+    folder().join("networks.json")
+}
 
 /// What the settings file holds. The recovery starts as well where it
 /// cannot be read, as with /metadata damaged, so why goes to the kernel
@@ -36,16 +57,17 @@ pub fn read() -> Result<Kept> {
 }
 
 fn read_file() -> Result<Kept> {
-    match fs::read_to_string(FILE) {
+    let file = settings_file();
+    match fs::read_to_string(&file) {
         Ok(text) => match Settings::read(&text) {
             Ok(settings) => Ok(Kept::Held(Box::new(settings))),
             Err(e) => {
-                skyward_sys::kmsg(&format!("{FILE} does not read as settings, and is written afresh: {e:#}"))?;
+                skyward_sys::kmsg(&format!("{} does not read as settings, and is written afresh: {e:#}", file.display()))?;
                 Ok(Kept::Nothing)
             }
         },
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(Kept::Nothing),
-        Err(e) => Err(e).with_context(|| format!("read {FILE}")),
+        Err(e) => Err(e).with_context(|| format!("read {}", file.display())),
     }
 }
 
@@ -61,34 +83,35 @@ pub fn read_networks() -> Result<Kept<SavedNetworks>> {
 }
 
 fn read_networks_file() -> Result<Kept<SavedNetworks>> {
-    match fs::read_to_string(NETWORKS) {
+    let file = networks_file();
+    match fs::read_to_string(&file) {
         Ok(text) => match SavedNetworks::read(&text) {
             Ok(networks) => Ok(Kept::Held(Box::new(networks))),
             Err(e) => {
-                skyward_sys::kmsg(&format!("{NETWORKS} does not read as networks, and is written afresh: {e:#}"))?;
+                skyward_sys::kmsg(&format!("{} does not read as networks, and is written afresh: {e:#}", file.display()))?;
                 Ok(Kept::Nothing)
             }
         },
         // A file is written even with no network to keep, so that one
         // missing later tells of a /metadata made afresh.
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(Kept::Nothing),
-        Err(e) => Err(e).with_context(|| format!("read {NETWORKS}")),
+        Err(e) => Err(e).with_context(|| format!("read {}", file.display())),
     }
 }
 
 /// Write `settings` whole: into a file beside theirs, flushed, then moved
 /// over it, with /metadata writable only meanwhile.
 pub fn write(settings: &Settings) -> Result<()> {
-    write_whole(FILE, &settings.text(), None)
+    write_whole(&settings_file(), &settings.text(), None)
 }
 
 /// Write `networks` whole, as the settings are written, into a file no one
 /// but root reads.
 pub fn write_networks(networks: &SavedNetworks) -> Result<()> {
-    write_whole(NETWORKS, &networks.text(), Some(NETWORKS_MODE))
+    write_whole(&networks_file(), &networks.text(), Some(NETWORKS_MODE))
 }
 
-fn write_whole(file: &str, text: &str, mode: Option<u32>) -> Result<()> {
+fn write_whole(file: &Path, text: &str, mode: Option<u32>) -> Result<()> {
     with_metadata(|| {
         let own = own_partition();
         if own {
@@ -107,63 +130,46 @@ fn write_whole(file: &str, text: &str, mode: Option<u32>) -> Result<()> {
 /// Write `text` into a file beside `file`, then move it over `file`. With a
 /// `mode`, the file is made anew with it, so that what an earlier write
 /// left behind lends it no other.
-fn write_file(file: &str, text: &str, mode: Option<u32>) -> Result<()> {
-    let writing = format!("{file}.new");
-    fs::create_dir_all(FOLDER).with_context(|| format!("make {FOLDER}"))?;
+fn write_file(file: &Path, text: &str, mode: Option<u32>) -> Result<()> {
+    let dir = folder();
+    let writing = { let mut p = file.as_os_str().to_owned(); p.push(".new"); PathBuf::from(p) };
+    fs::create_dir_all(&dir).with_context(|| format!("make {}", dir.display()))?;
     let mut made = match mode {
-        None => File::create(&writing).with_context(|| format!("make {writing}"))?,
+        None => File::create(&writing).with_context(|| format!("make {}", writing.display()))?,
         Some(mode) => {
             match fs::remove_file(&writing) {
-                Err(e) if e.kind() != ErrorKind::NotFound => return Err(e).with_context(|| format!("take away {writing}")),
+                Err(e) if e.kind() != ErrorKind::NotFound => return Err(e).with_context(|| format!("take away {}", writing.display())),
                 _ => {}
             }
-            OpenOptions::new().write(true).create_new(true).mode(mode).open(&writing).with_context(|| format!("make {writing}"))?
+            OpenOptions::new().write(true).create_new(true).mode(mode).open(&writing).with_context(|| format!("make {}", writing.display()))?
         }
     };
-    made.write_all(text.as_bytes()).with_context(|| format!("write {writing}"))?;
-    made.sync_all().with_context(|| format!("write {writing}"))?;
-    fs::rename(&writing, file).with_context(|| format!("move {writing} over {file}"))?;
-    File::open(FOLDER).and_then(|folder| folder.sync_all()).with_context(|| format!("write {FOLDER}"))
+    made.write_all(text.as_bytes()).with_context(|| format!("write {}", writing.display()))?;
+    made.sync_all().with_context(|| format!("write {}", writing.display()))?;
+    fs::rename(&writing, file).with_context(|| format!("move {} over {}", writing.display(), file.display()))?;
+    File::open(&dir).and_then(|folder| folder.sync_all()).with_context(|| format!("write {}", dir.display()))
 }
 
-/// Do `work` on /metadata, mounted read-only for the moment where it is not
-/// mounted, as in fastboot, and taken away again after.
 /// Whether the phone has a partition of its own for what the recovery keeps
-/// between starts. Android 11 and later do; the older ones get the cache
-/// partition instead, mounted where they are and never remounted.
+/// between starts. Android 11 and later do; the older ones get the persist
+/// partition instead (dipper fork: was the cache partition).
 fn own_partition() -> bool {
     Path::new(skyward_block::BY_NAME).join("metadata").exists()
 }
 
-/// Point /metadata at the cache partition on a phone without one, once.
-fn borrow_cache() -> Result<()> {
-    let at = Path::new(METADATA);
-    if fs::symlink_metadata(at).is_ok() {
-        return Ok(());
-    }
-    std::os::unix::fs::symlink("/cache", at).with_context(|| format!("show /cache at {}", at.display()))?;
-    Ok(())
-}
-
 fn with_metadata<T>(work: impl FnOnce() -> Result<T>) -> Result<T> {
-    // 【已修改】没有 metadata 分区的机型（Android 10 及更早）直接用 cache：
-    // /cache 已经挂着、可写，不需要再挂一次再 remount。
+    // dipper: no metadata partition — the files live on /mnt/persist, which
+    // the static mounts bring up before the pages read the settings.
     if !own_partition() {
-        borrow_cache()?;
         return work();
     }
     let at = Path::new(METADATA);
     if mount::is_mount_point(at)? {
         return work();
     }
-    // 【已修改】Android 10 及更早的机型没有 metadata 分区，借 cache 分区存设置：
-    // 它同样不受屏幕锁保护，也在 data 打开之前就在。
-    // 挂载点目录不一定在 ramdisk 里，先建出来。
     fs::create_dir_all(at).with_context(|| format!("make {}", at.display()))?;
     let metadata = Path::new(skyward_block::BY_NAME).join("metadata");
     let device = if metadata.exists() { metadata } else { Path::new(skyward_block::BY_NAME).join("cache") };
-    // 【已修改】分区可能已经挂着（例如别处先挂过），EBUSY 不算错；
-    // 只有这一次挂上的才由这里卸下。
     let mut mounted = true;
     if let Err(e) = mount::mount_ro(&device, at) {
         let busy = e.downcast_ref::<std::io::Error>().is_some_and(|e| e.raw_os_error() == Some(16));

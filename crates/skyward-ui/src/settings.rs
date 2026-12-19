@@ -191,9 +191,10 @@ impl Settings {
             state.language_chosen = true;
         }
         state.dark = self.dark;
-        if (0.0..=1.0).contains(&self.brightness) {
-            state.brightness = self.brightness;
-        }
+        // The brightness is not taken over from the file: every start uses
+        // the low default START_BRIGHTNESS (0.05), whatever theme and
+        // whatever brightness an earlier start was set to.
+        state.brightness = crate::app::START_BRIGHTNESS;
         if let Some(at) = SCREEN_OFF.iter().position(|off| off.map_or(0, |ms| ms / 1000) == self.screen_off) {
             state.screen_off = at;
         }
@@ -348,7 +349,6 @@ mod tests {
             lang: Lang::En,
             language_chosen: true,
             dark: true,
-            brightness: 0.7,
             screen_off: 6,
             follow_system_zone: false,
             time_zone: zone("America/New_York"),
@@ -414,14 +414,15 @@ mod tests {
     }
 
     #[test]
-    fn the_brightness_kept_is_the_light_wherever_the_slider_has_it() {
+    fn the_brightness_is_not_taken_over_at_the_next_start() {
         let kept = Settings::read(r#"{ "brightness": 0.1 }"#).unwrap();
         let mut state = State::default();
         kept.apply(&mut state);
-        assert_eq!(state.brightness, 0.1, "a tenth of the panel's normal maximum");
-        assert_eq!(Settings::of(&state), kept, "which the file holds as it was read");
-        let place = slider_place(state.brightness);
-        assert!((0.49..0.5).contains(&place), "the slider shows it just short of its middle: {place}");
+        assert_eq!(state.brightness, crate::app::START_BRIGHTNESS, "every start uses the low default");
+        assert_eq!(kept.brightness, 0.1, "the file may still name one, it is not taken over");
+        let mut dark = State::default();
+        Settings { dark: true, ..kept }.apply(&mut dark);
+        assert_eq!(dark.brightness, crate::app::START_BRIGHTNESS, "the same default in the dark theme");
     }
 
     #[test]
@@ -458,7 +459,7 @@ mod tests {
         let mut state = State::default();
         kept.apply(&mut state);
         let start = State::default();
-        assert_eq!((state.brightness, state.vibration), (start.brightness, start.vibration));
+        assert_eq!((state.brightness, state.vibration), (crate::app::START_BRIGHTNESS, start.vibration));
         assert_eq!((state.screen_off, state.time_zone, state.backup_to, state.logs_to), (start.screen_off, start.time_zone, start.backup_to, start.logs_to));
         assert!(!state.language_chosen);
         assert_eq!(state.system_zone, None, "a zone the recovery carries no rules for");

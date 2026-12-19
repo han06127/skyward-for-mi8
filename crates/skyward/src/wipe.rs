@@ -271,8 +271,36 @@ impl Plan {
                 bcb::forget_memtag_mode(&bcb::misc()).map_err(failed(Step::Metadata))?;
             }
         }
+        // A phone with no /metadata (dipper): the partition was made afresh
+        // here, so make the owner's shared storage the way the system's first
+        // start would, and mount it: file transfer then shows the fresh
+        // storage without a reboot, and /sdcard can be shown at once.
+        if self.metadata.is_none() && self.reformat.is_some() {
+            make_owner_storage(&self.data, self.reformat.as_deref().unwrap_or_default()).map_err(failed(Step::Data))?;
+        }
         Ok(())
     }
+}
+
+/// After a data partition was made afresh here (a phone whose system would
+/// not make it), mount it and create the owner's shared storage folder the
+/// way the system's first start would: `/data/media/0`, owned by media_rw
+/// (1023) and mode 0770, with `/data/media` likewise.
+fn make_owner_storage(entry: &Entry, filesystem: &str) -> Result<()> {
+    let device = fstab::device(entry)?;
+    let at = Path::new(DATA);
+    fs::create_dir_all(at).with_context(|| format!("make {DATA}"))?;
+    if !mount::is_mount_point(at)? {
+        mount::mount(Path::new(&device), at, filesystem, &entry.options)?;
+    }
+    let media = at.join("media");
+    let owner = media.join("0");
+    fs::create_dir_all(&owner).with_context(|| format!("make {}", owner.display()))?;
+    for path in [&media, &owner] {
+        std::os::unix::fs::chown(path, Some(1023), Some(1023)).with_context(|| format!("own {}", path.display()))?;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o770)).with_context(|| format!("chmod {}", path.display()))?;
+    }
+    Ok(())
 }
 
 /// Parts erased on their own: what the data partition holds, each part as

@@ -22,6 +22,8 @@ pub enum Switch {
     Adb,
     /// Open the data partition by itself when the recovery starts.
     AutoDecrypt,
+    /// The file manager opens on internal storage where there is one.
+    FilesSdcard,
     /// Compress a backup.
     Compress,
     /// Read a backup back once it is written.

@@ -480,10 +480,11 @@ pub fn mount(cx: &Ctx) -> Frame {
 }
 
 /// Who made the recovery, as the About page names them under its version:
-/// the project and the people who adapted it, then the support it relies on.
+/// the upstream author, the one who maintains this port, where the port's
+/// source came from, and the support it relies on.
 const AUTHOR: &str = "© 2026 Kirk Lin";
-const CREDIT: &str = "DeepSeek 会搞机的小孩 酷安@Chan___";
-const CREDIT2: &str = "fynne技术支持";
+const CREDIT: &str = "分支作者/维护：芜湖0612（酷安）× DeepSeek Harness";
+const CREDIT2: &str = "源码支持：会搞机的小孩（酷安）";
 
 /// About this device, modelled on the stock「我的设备」: the wordmark, the
 /// version and its author over a moving colour field, and the summary,

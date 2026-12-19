@@ -150,9 +150,26 @@ impl Service {
         self.stop.store(true, Ordering::Relaxed);
         // A thread that has ended already says why when joined.
         let _ = self.send(Message::Stop);
-        let served = thread.join().expect("the MTP thread does not panic");
-        skyward_sys::set_prop(READY, "0")?;
-        served
+        // Never join here: an exchange the computer left half done can keep
+        // the MTP thread in a USB read for good, and waiting for it on the
+        // caller's thread froze the pages (the file-transfer switch hanging).
+        // Let the thread be ended on one of its own; it ends when the
+        // transfer does.
+        let reaped = thread::Builder::new().name("mtp-end".into()).spawn(move || {
+            let served = thread.join();
+            let _ = skyward_sys::set_prop(READY, "0");
+            match served {
+                Ok(Ok(())) => {}
+                Ok(Err(e)) => {
+                    let _ = kmsg(&format!("mtp: {e:#}"));
+                }
+                Err(_) => {
+                    let _ = kmsg("mtp: the thread panicked");
+                }
+            }
+        });
+        reaped.context("start the thread that waits for the MTP thread")?;
+        Ok(())
     }
 }
 
@@ -237,6 +254,17 @@ fn session(port: &mut Port, r: &mut Responder, mail: &mut Mailbox) -> Result<End
             Err(Halt::Disconnected) => return Ok(Ended::Disconnected),
             // A read the bus broke off is started again.
             Err(Halt::Aborted(e)) => {
+                // The port lost the function (ENODEV): retrying the read
+                // only spins on it. End the thread; the pages see the
+                // service ended and turn file transfer off, and switching
+                // it on again starts a fresh port.
+                if e.raw_os_error() == Some(19) {
+                    return Ok(Ended::Stop);
+                }
+                mail.collect();
+                if attend(port, r, mail, transaction)? {
+                    return Ok(Ended::Stop);
+                }
                 kmsg(&format!("mtp: reading a command broke off: {e}"))?;
                 continue;
             }

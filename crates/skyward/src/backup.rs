@@ -728,10 +728,18 @@ fn release(text: &str) -> Option<u32> {
 /// The users the phone whose data partition is at `data` has: the system
 /// makes each a folder named by the user's number, under a key of the
 /// user's own.
-fn users(data: &Path) -> Result<BTreeSet<u32>> {
+/// The users the data partition says it has; none where the partition has
+/// no /data/user_de at all (one made afresh), so that a restore takes the
+/// backup's users as they are rather than skipping every one of them.
+fn users(data: &Path) -> Result<Option<BTreeSet<u32>>> {
     let folder = data.join(USERS);
     let mut users = BTreeSet::new();
-    for entry in fs::read_dir(&folder).with_context(|| format!("read {}", folder.display()))? {
+    let read = match fs::read_dir(&folder) {
+        Ok(read) => read,
+        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => return Ok(None),
+        Err(e) => return Err(e).with_context(|| format!("read {}", folder.display())),
+    };
+    for entry in read {
         let entry = entry.with_context(|| format!("read {}", folder.display()))?;
         let kind = entry.file_type().with_context(|| format!("look at {}", entry.path().display()))?;
         if let Some(user) = entry.file_name().to_str().and_then(|name| name.parse().ok())
@@ -740,7 +748,7 @@ fn users(data: &Path) -> Result<BTreeSet<u32>> {
             users.insert(user);
         }
     }
-    Ok(users)
+    Ok(Some(users))
 }
 
 /// The user that `rel`, from the data partition, is kept for alone outside
@@ -789,8 +797,12 @@ fn restore_data(
 ) -> Result<Vec<PathBuf>> {
     let users = users(data)?;
     let unread = backed_up.unread.to_vec();
-    let skipped = data_skipped(backed_up.phone_skipped, backed_up.format)
-        .and(move |rel| archive::among(&unread, rel) || user_of(rel).is_some_and(|user| !users.contains(&user)));
+    let skipped = data_skipped(backed_up.phone_skipped, backed_up.format).and(move |rel| {
+        archive::among(&unread, rel)
+            || users
+                .as_ref()
+                .is_some_and(|users| user_of(rel).is_some_and(|user| !users.contains(&user)))
+    });
     let unpacked = archive::unpack(from, data, &skipped, Others::Removed, cancel, progress)?;
     if afresh && backed_up.format == FORMAT_WITHOUT_STORAGE {
         empty_apps_folders(&data.join(STORAGE))?;
@@ -984,7 +996,7 @@ mod tests {
         put(&now.join(USERS).join("0/com.fresh/files/first"), b"made as it started");
         put(&now.join(STORAGE).join("0/DCIM/Camera/IMG_0002.jpg"), b"a photo since");
         put(&now.join(STORAGE).join("0/Android/data/com.fresh/files/first"), b"made as it started");
-        assert_eq!(users(&now).unwrap(), BTreeSet::from([0]));
+        assert_eq!(users(&now).unwrap().unwrap(), BTreeSet::from([0]));
 
         let whole = DataBackup { phone_skipped: &[], format: FORMAT, unread: &[] };
         let unmade = restore_data(data.as_slice(), &now, &whole, true, &never, &mut quiet).unwrap();

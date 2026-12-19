@@ -56,6 +56,9 @@ pub struct State {
     pub adb: bool,
     /// Open the data partition by itself when the recovery starts.
     pub auto_decrypt: bool,
+    /// The file manager starts on internal storage (where there is one)
+    /// rather than the root.
+    pub files_sdcard: bool,
     pub reboot: usize,
     /// What the wipe page has chosen, by place in [`WIPES`].
     pub wipe: [bool; WIPES.len()],
@@ -274,6 +277,7 @@ impl Default for State {
             file_transfer: true,
             adb: true,
             auto_decrypt: true,
+            files_sdcard: true,
             reboot: 0,
             wipe: [false; WIPES.len()],
             keep_backups: true,

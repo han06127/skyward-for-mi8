@@ -296,7 +296,12 @@ fn make_owner_storage(entry: &Entry, filesystem: &str) -> Result<()> {
     let media = at.join("media");
     let owner = media.join("0");
     fs::create_dir_all(&owner).with_context(|| format!("make {}", owner.display()))?;
-    for path in [&media, &owner] {
+    // Where backups are kept, and where one can be dropped in to be restored;
+    // made now so a backup copied in shows on the restore page at once.
+    let skyward = owner.join("Skyward");
+    let backups = skyward.join("backups");
+    fs::create_dir_all(&backups).with_context(|| format!("make {}", backups.display()))?;
+    for path in [&media, &owner, &skyward, &backups] {
         std::os::unix::fs::chown(path, Some(1023), Some(1023)).with_context(|| format!("own {}", path.display()))?;
         fs::set_permissions(path, fs::Permissions::from_mode(0o770)).with_context(|| format!("chmod {}", path.display()))?;
     }

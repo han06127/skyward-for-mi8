@@ -246,6 +246,13 @@ impl Plan {
             skyward_systems::install::ensure_installed().map_err(failed(Step::Data))?;
         }
         release_data().map_err(failed(Step::Data))?;
+        // A phone without slots mounts an unencrypted userdata at /mnt/userdata
+        // before it is opened; data::close unmounts /data and /sdcard only, so
+        // let go of that one too, or the formatter refuses: the device is
+        // still mounted.
+        if mount::is_mount_point(Path::new("/mnt/userdata")).map_err(failed(Step::Data))? {
+            mount::umount(Path::new("/mnt/userdata")).map_err(failed(Step::Data))?;
+        }
         let device = fstab::device(&self.data).map_err(failed(Step::Data))?;
         match &self.reformat {
             Some(filesystem) => erase::make(Path::new(&device), filesystem, &self.data.extras, casefolds(&self.data)),

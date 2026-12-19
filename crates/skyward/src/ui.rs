@@ -2277,6 +2277,18 @@ impl Pages<'_> {
                     if self.app.state.data == Data::Erased {
                         self.closed.clear();
                     }
+                    // A phone with one slot has no super and no /metadata: the
+                    // data partition was made afresh here, and its owner's
+                    // shared storage with it. Open it again so the pages and
+                    // file transfer see the fresh storage now, rather than
+                    // after the system's next start.
+                    if self.app.state.data == Data::Erased
+                        && !self.erase_leaves
+                        && skyward_vab::current_slot()?.is_none()
+                    {
+                        self.app.start_opening_data();
+                        self.decryptor = Some(Decryptor::start(decrypt::Job::Open)?);
+                    }
                     erased = true;
                 }
             }

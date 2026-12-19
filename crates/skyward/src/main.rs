@@ -1065,8 +1065,15 @@ fn recovery() -> Result<()> {
                     Err(_) => programs.extend(prepare_static(&cfg)?),
                 }
             }
-            let root = Path::new("/");
-            ui::run(&cfg, &programs, &root.join(ramdisk::FONT), &root.join(ramdisk::MONO), kept, request, Screen::Home, None)
+            #[cfg(target_os = "android")]
+            {
+                // A phone without /metadata keeps its settings on cache, which
+                // is only mounted now (prepare_static): read them again, so a
+                // start reads what an earlier one wrote rather than defaults.
+                let kept = settings::read()?;
+                let root = Path::new("/");
+                ui::run(&cfg, &programs, &root.join(ramdisk::FONT), &root.join(ramdisk::MONO), kept, request, Screen::Home, None)
+            }
         }
         #[cfg(not(target_os = "android"))]
         {

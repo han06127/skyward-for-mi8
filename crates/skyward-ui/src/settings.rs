@@ -60,6 +60,8 @@ pub struct Settings {
     pub adb: bool,
     /// Open the data partition by itself when the recovery starts.
     pub auto_decrypt: bool,
+    /// The file manager opens on internal storage where there is one.
+    pub files_sdcard: bool,
     /// The WLAN's switch is on, and the WLAN comes on again with the
     /// recovery.
     pub wlan: bool,
@@ -146,6 +148,7 @@ impl Settings {
             file_transfer: state.file_transfer,
             adb: state.adb,
             auto_decrypt: state.auto_decrypt,
+            files_sdcard: state.files_sdcard,
             wlan: state.wlan_on,
             install: Install { check_signature: state.check_signature, keep_recovery: state.keep_recovery },
             backup: Backup {
@@ -212,6 +215,7 @@ impl Settings {
         state.file_transfer = self.file_transfer;
         state.adb = self.adb;
         state.auto_decrypt = self.auto_decrypt;
+        state.files_sdcard = self.files_sdcard;
         state.wlan_on = self.wlan;
         state.check_signature = self.install.check_signature;
         state.keep_recovery = self.install.keep_recovery;

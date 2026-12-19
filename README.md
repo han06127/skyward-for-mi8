@@ -2,7 +2,7 @@
 
 Skyward 是一个用 Rust 从零写的 Android recovery（上游：[kirklin/skyward](https://github.com/kirklin/skyward)）。本仓库是它的 **小米8（dipper）移植分支**。
 
-> dipper 迭代树源码来自酷安 **@会搞机的小孩**（v1.0.2 源码）；技术支持 @Chan___、fynne；上游作者 Kirk Lin。本分支由 han06127 维护。
+> dipper 迭代树源码来自酷安 **@会搞机的小孩**（v1.0.2 源码）；上游作者 Kirk Lin。本分支由 han06127（酷安 芜湖0612）维护。
 
 ## 下载
 

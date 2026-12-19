@@ -367,7 +367,16 @@ impl App {
                 std::iter::once(self.find_backups()).chain(systems).collect()
             }
             Screen::Logs => vec![Effect::ReadLogSources],
-            Screen::Files => vec![Effect::ReadDir(self.state.files.path.clone())],
+            Screen::Files => {
+                // Where internal storage is there, the file manager opens on
+                // it: the backups and zips a user works with live there, and
+                // the root stays a tap up. A folder the list was left on is
+                // kept when the page comes back to it.
+                if self.state.files_sdcard && self.state.files.path == "/" && std::path::Path::new("/sdcard").is_dir() {
+                    self.state.files = Folder::new("/sdcard");
+                }
+                vec![Effect::ReadDir(self.state.files.path.clone())]
+            }
             Screen::Choose(place) if self.state.place_open(place) => vec![Effect::ReadPlace(place, self.state.folder(s).path.clone())],
             Screen::Search => {
                 self.state.search.clear();

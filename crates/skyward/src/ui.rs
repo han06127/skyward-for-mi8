@@ -345,6 +345,13 @@ fn usb_link() -> Result<UsbLink> {
     })
 }
 
+/// Whether the USB port is at rest with what file transfer needs: `config`
+/// and `state`, the properties init sets, both at the configuration `rest`
+/// names.
+fn port_at_rest(config: Option<&str>, state: Option<&str>, rest: &str) -> bool {
+    config == Some(rest) && state == Some(rest)
+}
+
 /// What a request from misc shows on the pages that answer it.
 fn asked(request: &bcb::Request) -> Asked {
     Asked {
@@ -2785,8 +2792,14 @@ impl Pages<'_> {
     /// erasing or installing could take it away. File transfer that does
     /// not follow, or whose service ended, stops, and the page says why.
     fn offer_storage(&mut self, now: u64) -> Result<()> {
+        let (config, state) = (skyward_sys::prop("sys.usb.config"), skyward_sys::prop("sys.usb.state"));
+        let rest = skyward_sys::usb::resting();
+        let port_lost = !self.fastboot && !self.sideloading && !port_at_rest(config.as_deref(), state.as_deref(), rest);
         let kept = match &mut self.transfer {
             Some(t) if !t.service.running() => Err(anyhow!("the file transfer service ended")),
+            // The port was taken from the service while it still runs: it
+            // has nothing to serve, and the port is set up again below.
+            Some(_) if port_lost => Err(anyhow!("the USB port no longer offers {rest}: config {config:?}, state {state:?}")),
             Some(t) => {
                 let offer = self.app.state.data.storage_open() && self.eraser.is_none() && self.installer.is_none();
                 t.offer(offer, self.app.state.lang).and_then(|()| {
@@ -3564,6 +3577,19 @@ mod tests {
         let mut names: Vec<String> = fs::read_dir(folder).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
         names.sort();
         names
+    }
+
+    #[test]
+    fn a_port_rests_only_with_both_properties_at_the_resting_configuration() {
+        for (config, state, rests) in [
+            (Some("mtp,adb"), Some("mtp,adb"), true),
+            (Some("none"), Some("none"), false),
+            (Some("mtp,adb"), Some("none"), false),
+            (Some("adb"), Some("adb"), false),
+            (None, Some("mtp,adb"), false),
+        ] {
+            assert_eq!(port_at_rest(config, state, "mtp,adb"), rests, "{config:?} and {state:?}");
+        }
     }
 
     #[test]

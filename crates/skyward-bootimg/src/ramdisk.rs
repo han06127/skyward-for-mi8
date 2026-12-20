@@ -205,6 +205,20 @@ impl Ramdisk {
         }
     }
 
+    /// Point `name` to `target`, replacing a program or other entry already
+    /// there, as a recovery's own command is replaced by the one it stands
+    /// for.
+    pub fn replace_with_link(&mut self, name: &str, target: &str) -> Result<()> {
+        match self.entries.iter_mut().find(|e| e.name == name) {
+            Some(e) if e.is_dir() => bail!("{name} is a folder in the ramdisk"),
+            Some(e) => {
+                *e = root_entry(name, S_IFLNK | LINK_MODE, target.as_bytes().to_vec());
+                Ok(())
+            }
+            None => self.insert(name, S_IFLNK | LINK_MODE, target.as_bytes().to_vec()),
+        }
+    }
+
     fn insert(&mut self, name: &str, mode: u32, data: Vec<u8>) -> Result<()> {
         if self.find(name).is_some() {
             bail!("{name} is already in the ramdisk");
@@ -419,6 +433,16 @@ mod tests {
         assert!(back.find("sbin").is_some_and(Entry::is_dir), "a missing folder is made");
         assert!(rd.link("system/bin/recovery", "zstd").is_err(), "a file is no link to point anew");
         assert!(rd.link("system/bin/recovery/7za", "recovery").is_err(), "a file holds no links");
+        rd.add("system/bin/unzip", 0o755, b"stock unzip".to_vec()).unwrap();
+        rd.replace_with_link("system/bin/unzip", "recovery").unwrap();
+        let back = Ramdisk::decode(&rd.encode().unwrap()).unwrap();
+        let unzip = back.find("system/bin/unzip").unwrap();
+        assert_eq!(
+            (unzip.mode, unzip.data.as_slice(), unzip.uid, unzip.gid),
+            (S_IFLNK | LINK_MODE, b"recovery".as_slice(), 0, 0),
+            "a stock program is replaced by the link"
+        );
+        assert!(rd.replace_with_link("sbin", "recovery").is_err(), "a folder is not replaced by a link");
     }
 
     /// An entry owned by whoever runs the tests, who can give it that owner.

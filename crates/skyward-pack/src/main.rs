@@ -134,7 +134,7 @@ fn main() -> Result<()> {
                 anyhow::bail!("{} holds {}, which is not a stock recovery", stock.display(), e.name);
             }
             let read = |p: &PathBuf| std::fs::read(p).with_context(|| format!("read {}", p.display()));
-            skyward_config::DeviceConfig::load(&config)?;
+            let device = skyward_config::DeviceConfig::load(&config)?;
             rd.replace(paths::RECOVERY, read(&binary)?)?;
             // Install scripts look for the commands a stock recovery lacks
             // among its programs, and its unzip there too, a link to ziptool
@@ -142,11 +142,13 @@ fn main() -> Result<()> {
             let (_, recovery) = paths::RECOVERY.rsplit_once('/').expect("the recovery binary is in a folder");
             for command in paths::COMMANDS {
                 // A stock recovery may ship its own program where the
-                // commands are looked for; that one stays as it is.
-                match rd.find(command) {
-                    Some(e) if !e.is_link() => {}
-                    _ => rd.link(command, recovery)?,
+                // commands are looked for; that one stays as it is unless
+                // the device's configuration asks Skyward's to take its
+                // place, as dipper's stock unzip cannot read the package.
+                if rd.find(command).is_some_and(|e| !e.is_link()) && !device.device.replace_commands {
+                    continue;
                 }
+                rd.replace_with_link(command, recovery)?;
             }
             rd.add(paths::SYSTEM_INIT, 0o755, read(&system_init)?)?;
             rd.add(paths::CONFIG, 0o644, read(&config)?)?;

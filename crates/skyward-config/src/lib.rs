@@ -303,6 +303,11 @@ pub struct Device {
     pub model: String,
     #[serde(default = "default_true")]
     pub ab: bool,
+    /// Whether the stock recovery's own copies of the commands Skyward
+    /// answers itself, such as its unzip, are replaced by Skyward's, and
+    /// not only the ones the stock recovery lacks.
+    #[serde(default)]
+    pub replace_commands: bool,
     /// SoC marketing name shown on the About page.
     #[serde(default)]
     pub soc: Option<Names>,

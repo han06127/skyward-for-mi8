@@ -3,6 +3,7 @@ codename = "dipper"
 brand = "Xiaomi"
 model = "MI 8"
 ab = false
+replace_commands = true
 soc = { hans = "骁龙™845移动平台", hant = "Snapdragon™ 845 行動平台", en = "Snapdragon™ 845 Mobile Platform" }
 os_version_prop = "ro.build.version.incremental"
 

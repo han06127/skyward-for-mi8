@@ -4,25 +4,27 @@ Skyward 是一个用 Rust 从零写的 Android recovery（上游：[kirklin/skyw
 
 > dipper 迭代树源码来自酷安 **@会搞机的小孩**（v1.0.2 源码）；上游作者 Kirk Lin。本分支由 han06127（酷安 芜湖0612）维护。
 
+> **非官方移植分支的预发布构建**，不是 Skyward 官方发布；已知问题见下文。
+
 ## 下载
 
-最新镜像（64MB）：[skyward-dipper-v1.0.2merge-e8521a3.img](https://github.com/han06127/skyward-for-mi8/releases/download/skyward-0.6.0-v1.0.2/skyward-dipper-v1.0.2merge-e8521a3.img)
+最新预发布镜像（64MB，v1.1.8-pre）：[skyward-dipper-v1.1.8-pre-79a8a3f4.img](https://github.com/han06127/skyward-for-mi8/releases/download/skyward-0.6.0-v1.1.8-pre/skyward-dipper-v1.1.8-pre-79a8a3f4.img)
 
-sha256：`59adb7a0f3232286478a65315a9ec1b3604406dc3b4831feeffecd4b585cf772`
+sha256：`79a8a3f4cb16c0541d87d372db00954bdb38058a5e0b5a9219f59dae0e475b3e`
 
 ## 刷入
 
 有电脑（fastboot）：
 
 ```
-fastboot flash recovery skyward-dipper-v1.0.2merge-e8521a3.img
+fastboot flash recovery skyward-dipper-v1.1.8-pre-79a8a3f4.img
 ```
 
 已 root 的系统里（MT 终端等）：
 
 ```
 su
-dd if=/sdcard/skyward-dipper-v1.0.2merge-e8521a3.img of=/dev/block/by-name/recovery bs=1M
+dd if=/sdcard/skyward-dipper-v1.1.8-pre-79a8a3f4.img of=/dev/block/by-name/recovery bs=1M
 sync; reboot recovery
 ```
 
@@ -34,6 +36,8 @@ sync; reboot recovery
 - **不支持 WLAN**（A10 的 supplicant 是 HIDL）
 - 没有 Skyward 更新 / OTA 相关功能
 - 集成浏览器 / AERA 插件这类扩展不在本分支范围内
+- **USB 枚举偶发问题**：带着数据线热重启进 recovery 后，电脑偶尔完全识别不到 USB（adb/MTP 都不出现）；拔插一次数据线即可恢复。换 OF 内核也会复现，根因在 USB 控制器/内核层，暂未修。
+- 这是 pre-release 测试版，刷机有风险，请先用其他 recovery 做完整备份。
 
 ## 本分支的修复
 
@@ -45,6 +49,9 @@ sync; reboot recovery
 - session keyring 修复（KEY_SPEC_SESSION_KEYRING 改为 -3，启动线程前创建）
 - MTP：加密目录改名/删除事件重读
 - static_mount：解锁后 `/data` 不再被 `userdata` 覆盖
+- **脚本安装 zip**：把原厂 `/system/bin/unzip` 换成 Skyward 自带的流式实现，`unzip -p "$ZIP" ...` 的 305 快刷包可以直接安装（`replace_commands`，dipper 默认开启）
+- **MTP/ADB**：端口被外部切走（`sys.usb.config/state` 不再是 `mtp,adb`）后自动停止并重新拉起；拔插后自动恢复、停止不再卡死
+- 设置存 `/mnt/persist/skyward`（清 data/cache 不丢）；自动解密延迟 5 秒；恢复 data 时缺 `/data/user_de` 不再失败
 
 ## 源码与构建
 

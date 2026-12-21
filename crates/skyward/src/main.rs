@@ -34,6 +34,8 @@ mod pty;
 mod readings;
 #[cfg(target_os = "android")]
 mod relabel;
+#[cfg(any(target_os = "android", test))]
+mod reset;
 #[cfg(target_os = "android")]
 mod secure;
 #[cfg(target_os = "android")]
@@ -969,8 +971,19 @@ fn adopt_installed_version(props: &std::collections::HashMap<String, String>) ->
 /// goes on stays in misc until the work is done; any other is cleared at
 /// once, so that any reboot from here boots the system. Failures go to the
 /// kernel log and still end the process, which init then starts again.
+/// Some kernels link the partitions only under `/dev/block/bootdevice/by-name`;
+/// Skyward looks for them under `/dev/block/by-name`. Link the shorter name
+/// where the kernel leaves only the longer one.
+fn link_by_name() {
+    let (short, long) = (Path::new("/dev/block/by-name"), Path::new("/dev/block/bootdevice/by-name"));
+    if !short.exists() && long.exists() {
+        let _ = std::os::unix::fs::symlink(long, short);
+    }
+}
+
 fn recovery() -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
+    link_by_name();
     let run = || -> Result<()> {
         // Open to the programs the recovery runs as other users, the
         // supplicant among them, whatever the umask.
@@ -989,9 +1002,11 @@ fn recovery() -> Result<()> {
         let rest = skyward_sys::usb::resting();
         // A recovery that ended with a function of its own in the port took
         // the port with it; going through "none" takes that function off.
-        if skyward_sys::prop("sys.usb.state").is_some_and(|s| s != rest) {
+        let state = skyward_sys::prop("sys.usb.state");
+        if state.as_deref().is_some_and(|s| s != rest) {
             skyward_sys::usb::set("none", std::time::Duration::from_secs(5))?;
         }
+        let _ = skyward_sys::kmsg(&format!("usb: the port starts at {rest}, from {state:?}"));
         if rest != "none" {
             skyward_sys::set_prop("sys.usb.config", rest)?;
         }

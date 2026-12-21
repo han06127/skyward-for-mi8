@@ -8,23 +8,23 @@ Skyward 是一个用 Rust 从零写的 Android recovery（上游：[kirklin/skyw
 
 ## 下载
 
-最新预发布镜像（64MB，v1.1.8-pre）：[skyward-dipper-v1.1.8-pre-79a8a3f4.img](https://github.com/han06127/skyward-for-mi8/releases/download/skyward-0.6.0-v1.1.8-pre/skyward-dipper-v1.1.8-pre-79a8a3f4.img)
+最新预发布镜像（64MB，v1.2.0-pre，基于上游 0.6.1）：[skyward-dipper-v1.2.0-pre-b8e05f85.img](https://github.com/han06127/skyward-for-mi8/releases/download/skyward-0.6.1-v1.2.0-pre/skyward-dipper-v1.2.0-pre-b8e05f85.img)
 
-sha256：`79a8a3f4cb16c0541d87d372db00954bdb38058a5e0b5a9219f59dae0e475b3e`
+sha256：`b8e05f855d99455228b6c5db720e6e71977352942da7d0d29a8e0a51b97ef711`
 
 ## 刷入
 
 有电脑（fastboot）：
 
 ```
-fastboot flash recovery skyward-dipper-v1.1.8-pre-79a8a3f4.img
+fastboot flash recovery skyward-dipper-v1.2.0-pre-b8e05f85.img
 ```
 
 已 root 的系统里（MT 终端等）：
 
 ```
 su
-dd if=/sdcard/skyward-dipper-v1.1.8-pre-79a8a3f4.img of=/dev/block/by-name/recovery bs=1M
+dd if=/sdcard/skyward-dipper-v1.2.0-pre-b8e05f85.img of=/dev/block/by-name/recovery bs=1M
 sync; reboot recovery
 ```
 
@@ -38,6 +38,11 @@ sync; reboot recovery
 - 集成浏览器 / AERA 插件这类扩展不在本分支范围内
 - **USB 枚举偶发问题**：带着数据线热重启进 recovery 后，电脑偶尔完全识别不到 USB（adb/MTP 都不出现）；拔插一次数据线即可恢复。换 OF 内核也会复现，根因在 USB 控制器/内核层，暂未修。
 - 这是 pre-release 测试版，刷机有风险，请先用其他 recovery 做完整备份。
+
+## 上游 0.6.1 带来的改动
+
+- 输入框支持点按/滑动定位光标，可在任意位置输入和删除（`typing.rs` 等）
+- 擦除/恢复出厂设置页面：可选保留内部存储、只保留 Skyward 备份或全部不保留；擦除前显示“将清除/将保留”清单和各部分占用
 
 ## 本分支的修复
 

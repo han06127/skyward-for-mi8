@@ -192,6 +192,9 @@ static KEPT: OnceLock<Mutex<File>> = OnceLock::new();
 /// The same log kept on a partition a restart leaves as it is, so that what
 /// the phone last did before it stopped is still there to read afterwards.
 static MIRROR: OnceLock<Option<Mutex<File>>> = OnceLock::new();
+/// Where in the kept log this run's lines start: the length the file had
+/// when [`keep_log`] opened it, which the mirror is brought up to.
+static LOG_START: OnceLock<u64> = OnceLock::new();
 /// Where that copy is kept: the cache partition, which holds nothing a phone
 /// needs back.
 const MIRROR_PATH: &str = "/cache/skyward.log";
@@ -204,10 +207,28 @@ static RUNS_AGAIN: OnceLock<bool> = OnceLock::new();
 /// well, after what an earlier run left there.
 pub fn keep_log(path: &Path) -> Result<()> {
     let again = path.exists();
+    let start = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
     let file = OpenOptions::new().create(true).append(true).open(path).with_context(|| format!("open {}", path.display()))?;
-    let _ = MIRROR.set(OpenOptions::new().create(true).append(true).open(MIRROR_PATH).ok().map(Mutex::new));
     KEPT.set(Mutex::new(file)).map_err(|_| anyhow!("the log is kept in a file already"))?;
-    RUNS_AGAIN.set(again).map_err(|_| anyhow!("the log is kept in a file already"))
+    RUNS_AGAIN.set(again).map_err(|_| anyhow!("the log is kept in a file already"))?;
+    LOG_START.set(start).map_err(|_| anyhow!("the log is kept in a file already"))
+}
+
+/// Keep the log in the cache partition as well, now that the recovery has
+/// mounted it. This run's lines so far are copied there, and every line
+/// after is kept there too. A phone without the partition keeps its log in
+/// the recovery's own memory alone.
+pub fn keep_mirror() {
+    if MIRROR.get().is_some() {
+        return;
+    }
+    let start = LOG_START.get().copied().unwrap_or(0) as usize;
+    let Ok(earlier) = std::fs::read(LOG) else { return };
+    let Ok(mut mirror) = OpenOptions::new().create(true).append(true).open(MIRROR_PATH) else { return };
+    if mirror.write_all(earlier.get(start..).unwrap_or_default()).is_err() {
+        return;
+    }
+    let _ = MIRROR.set(Some(Mutex::new(mirror)));
 }
 
 /// Whether the recovery service runs again since the phone started, as the

@@ -160,21 +160,86 @@ fn main() -> Result<()> {
             if rd.find(paths::TASK_PROFILES).is_none() {
                 rd.add(paths::TASK_PROFILES, 0o644, TASK_PROFILES.to_vec())?;
             }
-            rd.add(paths::MTP_RC, 0o644, MTP_RC.to_vec())?;
             // The stock recovery's pictures are the stock recovery's: none of
             // them is drawn here, and the room they take is room the pages can
             // use. They are the largest thing the stock archive holds.
             let taken = rd.remove_prefix("res/images/");
             println!("took {taken} stock pictures out of the ramdisk, freeing their room for the pages");
-            // 【已修改】原厂 init.rc 不 import /system/etc/init/*.rc，所以上面这个 rc
-            // 从来没被读到：MTP 的 functionfs 因此一直没建出来。把 import 补上。
+            // Match the USB ids OrangeFox/TWRP uses for dipper: the same
+            // 0x2717 vendor for adb and mtp, with adb 0xff60 and mtp_adb
+            // 0xff68. The stock adb ids make Windows re-enumerate the
+            // gadget across a vendor change when MTP is added.
             if let Some(init) = rd.find("init.rc") {
-                let line = b"\nimport /system/etc/init/skyward-mtp.rc\n";
-                if !init.data.windows(line.len()).any(|w| w == line) {
-                    let mut data = init.data.clone();
-                    data.extend_from_slice(line);
-                    rd.replace("init.rc", data)?;
+                let mut data = init.data.clone();
+                for (from, to) in [
+                    (&b"idVendor 0x18d1"[..], &b"idVendor 0x2717"[..]),
+                    (&b"idVendor 0x18D1"[..], &b"idVendor 0x2717"[..]),
+                    (&b"idProduct 0x4e11"[..], &b"idProduct 0xff60"[..]),
+                    (&b"idProduct 0x904d"[..], &b"idProduct 0xff68"[..]),
+                ] {
+                    data = replace_all(&data, from, to);
                 }
+                rd.replace("init.rc", data)?;
+            }
+            if let Some(rc) = rd.find("init.recovery.qcom.rc") {
+                let mut data = rc.data.clone();
+                data = replace_all(&data, b"idVendor 0x18d1", b"idVendor 0x2717");
+                data = replace_all(&data, b"idProduct 0xd001", b"idProduct 0xff60");
+                rd.replace("init.recovery.qcom.rc", data)?;
+            }
+            // Start directly with the functions the settings ask for: do
+            // not set the port to adb at boot, and do not bind adb alone.
+            if let Some(init) = rd.find("init.rc") {
+                let mut data = init.data.clone();
+                data = replace_all(
+                    &data,
+                    b"# Always start adbd on userdebug and eng builds\non fs && property:ro.debuggable=1\n    setprop sys.usb.config adb\n    setprop sys.usb.config_disable 0\n",
+                    b"# Always start adbd on userdebug and eng builds\non fs && property:ro.debuggable=1\n    setprop sys.usb.config_disable 0\n",
+                );
+                rd.replace("init.rc", data)?;
+            }
+            if let Some(rc) = rd.find("init.recovery.qcom.rc") {
+                let mut data = rc.data.clone();
+                let start = b"on property:sys.usb.ffs.ready=1\n";
+                let end = b"on fs\n";
+                if let Some(a) = data.windows(start.len()).position(|w| w == start) {
+                    if let Some(b) = data[a..].windows(end.len()).position(|w| w == end) {
+                        data.drain(a..a + b);
+                        rd.replace("init.recovery.qcom.rc", data)?;
+                    }
+                }
+            }
+            // Kernel MTP: start adbd for mtp,adb (skyward-mtp.rc is no longer
+            // imported), and start the TWRP MTP server before USB enumerates.
+            if let Some(init) = rd.find("init.rc") {
+                let mut data = init.data.clone();
+                data.extend_from_slice(
+                    b"\non property:sys.usb.config=mtp && property:sys.usb.configfs=1\n    write /config/usb_gadget/g1/UDC \"none\"\n    rm /config/usb_gadget/g1/configs/b.1/f1\n    rm /config/usb_gadget/g1/configs/b.1/f2\n    rm /config/usb_gadget/g1/configs/b.1/f3\n    rm /config/usb_gadget/g1/configs/b.1/f4\n    rm /config/usb_gadget/g1/configs/b.1/f5\n    write /config/usb_gadget/g1/configs/b.1/strings/0x409/configuration \"mtp\"\n    write /config/usb_gadget/g1/idVendor 0x2717\n    write /config/usb_gadget/g1/idProduct 0xff68\n    symlink /config/usb_gadget/g1/functions/mtp.gs0 /config/usb_gadget/g1/configs/b.1/f1\n    write /config/usb_gadget/g1/UDC ${sys.usb.controller}\n    setprop sys.usb.state ${sys.usb.config}\n\non property:sys.usb.config=mtp,adb && property:sys.usb.config_disable=0\n    start adbd\n\nservice skyward-mtpd /skyward/mtp/start.sh\n    user root\n    group root\n    seclabel u:r:su:s0\n\non boot\n    start skyward-mtpd\n",
+                );
+                rd.replace("init.rc", data)?;
+            }
+            rd.add(
+                "skyward/mtp/start.sh",
+                0o755,
+                b"#!/system/bin/sh\numount /dev/usb-ffs/mtp 2>/dev/null\nexport LD_LIBRARY_PATH=/skyward/mtp\nexec /skyward/mtp/twrp_mtp_server\n".to_vec(),
+            )?;
+            let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../resources/mtp");
+            let mut entries: Vec<_> = std::fs::read_dir(&dir)
+                .with_context(|| format!("read {}", dir.display()))?
+                .collect::<std::result::Result<_, _>>()?;
+            entries.sort_by_key(|e| e.file_name());
+            for entry in entries {
+                let path = entry.path();
+                if !path.is_file() {
+                    continue;
+                }
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                if name.ends_with(".md") || name.ends_with(".txt") {
+                    continue;
+                }
+                let mode = if name == "twrp_mtp_server" || name == "linker64" { 0o755 } else { 0o644 };
+                rd.add(&format!("skyward/mtp/{name}"), mode, std::fs::read(&path)?)?;
             }
             // On an unlocked device adbd keeps root when ro.secure is 0 and
             // lets any computer in without authorization when ro.adb.secure is
@@ -264,7 +329,6 @@ const TASK_PROFILES: &[u8] = include_bytes!("task_profiles.json");
 
 /// The init rules that give the USB port file transfer, beside adb or
 /// alone, which a stock recovery does not offer.
-const MTP_RC: &[u8] = include_bytes!("mtp.rc");
 
 /// A property file without the lines that set any of `names`.
 fn without(props: &[u8], names: &[&str]) -> Vec<u8> {
@@ -273,6 +337,22 @@ fn without(props: &[u8], names: &[&str]) -> Vec<u8> {
         let key = line.split(|b| *b == b'=').next().unwrap_or_default();
         if !names.iter().any(|n| n.as_bytes() == key) {
             out.extend_from_slice(line);
+        }
+    }
+    out
+}
+
+/// Replace every occurrence of `from` with `to`.
+fn replace_all(data: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(data.len());
+    let mut i = 0;
+    while i < data.len() {
+        if !from.is_empty() && i + from.len() <= data.len() && &data[i..i + from.len()] == from {
+            out.extend_from_slice(to);
+            i += from.len();
+        } else {
+            out.push(data[i]);
+            i += 1;
         }
     }
     out

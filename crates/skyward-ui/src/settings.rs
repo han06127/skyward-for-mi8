@@ -272,6 +272,7 @@ impl Kept {
     pub fn adb(&self) -> bool {
         self.held().map_or_else(|| Settings::default().adb, |settings| settings.adb)
     }
+
 }
 
 /// Keeps a file in step with what the pages show, the settings or the

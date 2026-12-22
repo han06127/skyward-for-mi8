@@ -999,6 +999,8 @@ fn recovery() -> Result<()> {
         let kept = settings::read()?;
         #[cfg(target_os = "android")]
         skyward_sys::usb::set_adb(kept.adb());
+        #[cfg(target_os = "android")]
+        skyward_sys::usb::set_mtp(false);
         let rest = skyward_sys::usb::resting();
         // A recovery that ended with a function of its own in the port took
         // the port with it; going through "none" takes that function off.

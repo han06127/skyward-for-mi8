@@ -221,35 +221,28 @@ fn power(target: Target) -> Result<()> {
 /// USB, whether it offers the storage now, and the zone it tells the times
 /// of files in.
 struct Transfer {
-    service: skyward_mtp::Service,
     offered: bool,
     zone: TimeZone,
+    down_since: Option<Instant>,
 }
 
 impl Transfer {
     /// Serve file transfer; the port offers it from when it next rests.
-    fn start(cfg: &DeviceConfig, info: &skyward_info::DeviceInfo, zone: &TimeZone) -> Result<Transfer> {
-        let device = skyward_mtp::Device {
-            manufacturer: cfg.device.brand.clone(),
-            model: info.model.clone(),
-            version: format!("Skyward {}", skyward_info::VERSION),
-            serial: skyward_sys::prop("ro.serialno").unwrap_or_default(),
-            name: info.model.clone(),
-            battery: Box::new(|| skyward_info::battery_now().ok().flatten().map(|b| b.level)),
-        };
-        let service = skyward_mtp::Service::start(device, zone.clone())?;
+    fn start(_cfg: &DeviceConfig, _info: &skyward_info::DeviceInfo, zone: &TimeZone) -> Result<Transfer> {
         skyward_sys::usb::set_mtp(true);
-        Ok(Transfer { service, offered: false, zone: zone.clone() })
+        Ok(Transfer { offered: false, zone: zone.clone(), down_since: None })
     }
 
     /// Offer internal storage, named for the computer in `lang`, or take it
     /// back. Once this returns, nothing the computer had under way in it
     /// goes on.
-    fn offer(&mut self, offer: bool, lang: Lang) -> Result<()> {
+    fn offer(&mut self, offer: bool, _lang: Lang) -> Result<()> {
         if offer != self.offered {
-            let description = skyward_ui::fmt::storage_name(lang).into();
-            let storage = offer.then(|| skyward_mtp::Storage { top: PathBuf::from(skyward_crypto::data::SDCARD), description });
-            self.service.offer(storage)?;
+            if offer {
+                std::fs::write("/tmp/skyward-mtp-offer", b"1")?;
+            } else {
+                let _ = std::fs::remove_file("/tmp/skyward-mtp-offer");
+            }
             self.offered = offer;
         }
         Ok(())
@@ -258,10 +251,24 @@ impl Transfer {
     /// Stop serving: a port at rest goes to what it offers without file
     /// transfer first.
     fn stop(self, rests: bool) -> Result<()> {
+        let _ = std::fs::remove_file("/tmp/skyward-mtp-offer");
         skyward_sys::usb::set_mtp(false);
-        let switched = if rests { skyward_sys::usb::switch(skyward_sys::usb::resting(), USB_TIMEOUT) } else { Ok(()) };
-        let stopped = self.service.stop();
-        switched.and(stopped)
+        if rests {
+            skyward_sys::usb::switch(skyward_sys::usb::resting(), USB_TIMEOUT)?;
+        }
+        Ok(())
+    }
+
+    /// The external MTP service is started by init. Give a restart a short
+    /// grace period; a service that stays down is reported by the caller.
+    fn running(&mut self) -> bool {
+        if skyward_sys::prop("init.svc.skyward-mtpd").as_deref() == Some("running") {
+            self.down_since = None;
+            true
+        } else {
+            self.down_since.get_or_insert_with(Instant::now).elapsed()
+                < std::time::Duration::from_secs(5)
+        }
     }
 }
 
@@ -1614,6 +1621,17 @@ impl<'a> Pages<'a> {
                 }
             }
         }
+        if !fastboot {
+            skyward_sys::usb::set_mtp(app.state.file_transfer);
+            let rest = skyward_sys::usb::resting();
+            let (config, state) = (skyward_sys::prop("sys.usb.config"), skyward_sys::prop("sys.usb.state"));
+            if (config.as_deref() != Some(rest) || state.as_deref() != Some(rest))
+                && let Err(e) = skyward_sys::usb::switch(rest, USB_TIMEOUT)
+            {
+                skyward_sys::kmsg(&format!("the port did not take the settings' functions: {e:#}"))?;
+                app.report(&format!("{e:#}"), monotonic_ms());
+            }
+        }
         if fastboot {
             if let Err(e) = skyward_sys::usb::switch("fastboot", USB_TIMEOUT) {
                 skyward_sys::kmsg(&format!("fastbootd has not taken the port: {e:#}"))?;
@@ -1848,15 +1866,8 @@ impl<'a> Pages<'a> {
         if let (Some(worker), false, false) = (self.systems_worker.as_mut(), self.switch_asked, self.fastboot) {
             worker.send(systems::Task::Resume);
         }
-        // The port came up without file transfer, which it offers at rest.
-        if self.transfer.is_some()
-            && !self.fastboot
-            && !self.sideloading
-            && let Err(e) = skyward_sys::usb::switch(skyward_sys::usb::resting(), USB_TIMEOUT)
-        {
-            skyward_sys::kmsg(&format!("the port did not take file transfer: {e:#}"))?;
-            self.app.report(&format!("{e:#}"), monotonic_ms());
-        }
+        // The port starts directly with the functions the settings ask for;
+        // there is no adb-only phase to switch away from here.
         if let Some(slot) = self.info.slot {
             let standing = skyward_vab::standing(slot)?;
             if matches!(standing, Standing::Merging(_)) && skyward_vab::snapshots_mapped(slot)? {
@@ -2782,6 +2793,7 @@ impl Pages<'_> {
         self.decryptor = None;
         match ended {
             decrypt::Ended::Opened(Ok(opening)) => {
+                let _ = std::fs::write("/tmp/skyward-data-open", b"1");
                 if let Some(mounted) = &opening.mounted {
                     log_mounted(mounted)?;
                 }
@@ -2880,8 +2892,12 @@ impl Pages<'_> {
         let (config, state) = (skyward_sys::prop("sys.usb.config"), skyward_sys::prop("sys.usb.state"));
         let rest = skyward_sys::usb::resting();
         let port_lost = !self.fastboot && !self.sideloading && !port_at_rest(config.as_deref(), state.as_deref(), rest);
+        let service_down = match &mut self.transfer {
+            Some(t) => !t.running(),
+            None => false,
+        };
         let kept = match &mut self.transfer {
-            Some(t) if !t.service.running() => Err(anyhow!("the file transfer service ended")),
+            Some(_) if service_down => Err(anyhow!("the file transfer service ended")),
             // The port was taken from the service while it still runs: it
             // has nothing to serve, and the port is set up again below.
             Some(_) if port_lost => Err(anyhow!("the USB port no longer offers {rest}: config {config:?}, state {state:?}")),
@@ -2890,7 +2906,6 @@ impl Pages<'_> {
                 t.offer(offer, self.app.state.lang).and_then(|()| {
                     if &t.zone != self.app.state.zone() {
                         t.zone = self.app.state.zone().clone();
-                        t.service.set_zone(t.zone.clone())?;
                     }
                     Ok(())
                 })

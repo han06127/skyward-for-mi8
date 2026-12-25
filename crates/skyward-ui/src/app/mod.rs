@@ -512,6 +512,10 @@ pub enum Effect {
     Reboot(Target),
     /// A short tap of the vibration motor.
     Haptic,
+    /// A short tap of the motor at this place along the vibration strength
+    /// slider, from 0 at its left end to 1 at its right, for feedback that
+    /// rises as a control is dragged.
+    HapticAt(f32),
     /// The motor's two quick ticks as the power key turns the screen off,
     /// as strong as the phone's own system plays them whatever the
     /// vibration settings say.
@@ -958,6 +962,9 @@ const CHORD_MS: u64 = 150;
 /// How far along its track the knob of a swipe-to-confirm control has to
 /// be let go to confirm.
 const SLID: f32 = 0.9;
+/// How many tenths a slider's knob crosses on its way along the track, each
+/// giving a tap of the motor stronger than the last.
+const DRAG_STEPS: i32 = 10;
 /// How long the power key held takes the knob the whole way along.
 const SLIDE_MS: u64 = 700;
 /// The response, in seconds, of the spring the page scrolls on to show
@@ -1803,9 +1810,13 @@ impl App {
         if let Some((_, Press::Slide { which, track, at })) = self.button {
             let along = (now.saturating_sub(at) as f32 / SLIDE_MS as f32).min(1.0);
             if along != self.state.confirm {
+                let before = self.state.confirm;
                 self.state.confirm = along;
                 self.knob = Some((which, track));
                 self.dirty = true;
+                if let Some(tap) = self.drag_tap(before, along) {
+                    fx.push(tap);
+                }
             }
         }
         // A volume key held moves the light on and on, once the page it

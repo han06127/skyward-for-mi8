@@ -254,6 +254,8 @@ pub(super) fn swipe_at(app: &mut App, f: &Fonts, i: &DeviceInfo, which: Confirm,
     fx.extend(app.touch(Touch::Move(0, track.x + track.w / 2.0, y), f, now));
     fx.extend(app.touch(Touch::Move(0, track.x + track.w, y), f, now));
     fx.extend(app.touch(Touch::Up(0), f, now));
+    // The motor's feedback; these tests are about what the page asks for.
+    fx.retain(|e| !matches!(e, Effect::Haptic | Effect::HapticAt(_)));
     fx
 }
 

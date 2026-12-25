@@ -2000,8 +2000,14 @@ impl<'a> Pages<'a> {
 
     /// One click of the motor, as strong as the settings say.
     fn click(&mut self) -> Result<()> {
+        self.click_at(self.app.state.vibration)
+    }
+
+    /// One click of the motor at `position` along the vibration strength
+    /// slider, from 0 at its left end to 1 at its right.
+    fn click_at(&mut self, position: f32) -> Result<()> {
         if let Some(h) = &mut self.haptics {
-            h.click(self.app.state.vibration)?;
+            h.click(position)?;
         }
         Ok(())
     }
@@ -3061,6 +3067,7 @@ impl Pages<'_> {
             }
             Effect::ShellTo(folder) => self.shell_to(&folder, now)?,
             Effect::Haptic => self.click()?,
+            Effect::HapticAt(position) => self.click_at(position)?,
             Effect::Ticks => self.ticks()?,
             // The panel shows the last frame drawn, which is what is
             // saved; one that cannot be is the page's to report.

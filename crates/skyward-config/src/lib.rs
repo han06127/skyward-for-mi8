@@ -223,10 +223,12 @@ fn from_the_top(path: &Path) -> bool {
     path.has_root()
 }
 
-/// The vibration motor, played through the kernel's force-feedback events:
-/// its click, a waveform its driver keeps or one made from samples at the
-/// motor's resonant frequency, which the driver plays as they are given,
-/// and the ticks of the screen going off by the power key, made too.
+/// The vibration motor: a click, and the ticks of the screen going off by
+/// the power key. Most phones play them through the kernel's force-feedback
+/// events, with a waveform the driver keeps or one made from samples at the
+/// motor's resonant frequency. Older Qualcomm phones, such as the MI 8, give
+/// the motor as an LED class device whose files say how long to play and how
+/// hard; `led` names that device instead.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Haptics {
     /// The driver's number for a click waveform it keeps, on phones whose
@@ -235,6 +237,7 @@ pub struct Haptics {
     pub click: Option<i16>,
     /// The file the driver says the motor's resonant frequency in, in
     /// tenths of a hertz whatever its label.
+    #[serde(default)]
     pub resonance: String,
     pub strength: Strength,
     /// Whether the strength goes into the samples made, each made that
@@ -243,6 +246,23 @@ pub struct Haptics {
     /// magnitude between none and the full one it is given.
     #[serde(default)]
     pub scale_samples: bool,
+    /// The LED class device to drive the motor through, on phones whose
+    /// haptics driver takes no force-feedback effects.
+    #[serde(default)]
+    pub led: Option<LedHaptics>,
+}
+
+/// A vibration motor given as a QPNP haptics LED class device, such as the
+/// MI 8's `/sys/class/leds/vibrator`: the kernel takes how long to play and
+/// the strength in millivolts, and a write of 1 to `activate` starts it.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct LedHaptics {
+    /// The LED class device's folder under `/sys/class/leds`.
+    pub path: String,
+    /// How many milliseconds the click, and the ticks, play for.
+    pub click_ms: u16,
+    /// The voltage, in millivolts, that the motor's full strength gives.
+    pub full_mv: u32,
 }
 
 /// How strongly the click plays, each as a share of the most its waveform
@@ -581,13 +601,25 @@ impl DeviceConfig {
             ensure!(plain && !folder.is_empty(), "[backup] data_skipped: {folder} is not a path from the top of {DATA}");
         }
         if let Some(haptics) = &cfg.haptics {
-            let file = &haptics.resonance;
-            ensure!(from_the_top(Path::new(file)), "[haptics] resonance: {file} is not an absolute path");
             let Strength { lightest, strongest } = haptics.strength;
             ensure!(
                 0.0 < lightest && lightest < strongest && strongest <= 1.0,
                 "[haptics] strength: {lightest} and {strongest} are not shares rising from above 0 to at most 1"
             );
+            if let Some(led) = &haptics.led {
+                let path = Path::new(&led.path);
+                let plain = path.components().all(|c| matches!(c, std::path::Component::RootDir | std::path::Component::Normal(_)));
+                ensure!(
+                    from_the_top(path) && plain && path.file_name().is_some(),
+                    "[haptics] led: {} is not an absolute path to a folder",
+                    led.path
+                );
+                ensure!(led.click_ms > 0, "[haptics] led: click_ms must be above 0");
+                ensure!(led.full_mv > 0, "[haptics] led: full_mv must be above 0");
+            } else {
+                let file = &haptics.resonance;
+                ensure!(from_the_top(Path::new(file)), "[haptics] resonance: {file} is not an absolute path");
+            }
         }
         if let Some(logd) = &cfg.logd {
             for library in &logd.libraries {
@@ -717,6 +749,21 @@ mod tests {
             let s = format!("{resonance}\nstrength = {{ lightest = {lightest:?}, strongest = {strongest:?} }}");
             assert!(with(&s).is_err(), "{lightest} to {strongest} is refused");
         }
+    }
+
+    #[test]
+    fn a_haptics_led_says_where_it_is_and_how_long_a_click_plays() {
+        let with = |body: &str| DeviceConfig::parse(&format!("[device]\ncodename = \"x\"\n[haptics]\n{body}\n"));
+        let strength = "strength = { lightest = 0.5, strongest = 1.0 }";
+        let led = "led = { path = \"/sys/class/leds/vibrator\", click_ms = 15, full_mv = 3100 }";
+        let cfg = with(&format!("{strength}\n{led}")).unwrap();
+        let haptics = cfg.haptics.expect("a motor given as a LED class device");
+        let led = haptics.led.expect("the LED class device");
+        assert_eq!((led.path.as_str(), led.click_ms, led.full_mv), ("/sys/class/leds/vibrator", 15, 3100));
+        assert!(with(&format!("{strength}\nled = {{ path = \"sys/class/leds/vibrator\", click_ms = 15, full_mv = 3100 }}")).is_err(), "a folder named from nowhere");
+        assert!(with(&format!("{strength}\nled = {{ path = \"/sys/class/leds/vibrator\", click_ms = 0, full_mv = 3100 }}")).is_err(), "a click that plays for no time");
+        assert!(with(&format!("{strength}\nled = {{ path = \"/sys/class/leds/vibrator\", click_ms = 15, full_mv = 0 }}")).is_err(), "no full strength to scale to");
+        assert!(with(&format!("{strength}\nled = {{ path = \"/sys/class/leds/vibrator\" }}")).is_err(), "a click with no length");
     }
 
     #[test]

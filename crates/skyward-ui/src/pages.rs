@@ -364,19 +364,58 @@ pub fn settings(cx: &Ctx) -> Frame {
     let mut y = widgets::section(&mut c, t, f, themes.bottom, l.pick(texts::settings::BRIGHTNESS));
     let off = fmt::screen_off(l, SCREEN_OFF[s.screen_off]);
     let below = Row::new(l.pick(texts::page::SCREEN_TIMEOUT)).trail(Trail::Value(&off));
-    let slider = widgets::slider_card(&mut c, t, f, y, Caption::Sun, l.pick(texts::settings::SCREEN_BRIGHTNESS), slider_place(s.brightness), Some(below));
+    let slider = widgets::slider_card(&mut c, t, f, y, Caption::Sun, l.pick(texts::settings::SCREEN_BRIGHTNESS), slider_place(s.brightness), &[below]);
     out.push(Hit { rect: slider.track, action: Action::Slider(Slider::Brightness) });
-    if let Some(r) = slider.below {
+    if let Some(r) = slider.below.first().copied() {
         out.push(Hit { rect: r, action: Action::Open(Screen::ScreenOff) });
     }
     y = widgets::section(&mut c, t, f, slider.bottom, l.pick(texts::settings::VIBRATION));
-    let below = Row::new(l.pick(texts::settings::TOUCH_VIBRATION)).trail(Trail::Switch(s.vibrate));
-    let vibration = widgets::slider_card(&mut c, t, f, y, Caption::Vibrate, l.pick(texts::settings::VIBRATION_INTENSITY), s.vibration, Some(below));
+    let below = [
+        Row::new(l.pick(texts::settings::TOUCH_VIBRATION)).trail(Trail::Switch(s.vibrate)),
+        Row::new(l.pick(texts::settings::DRAG_VIBRATION)).trail(Trail::Switch(s.drag_vibration)),
+        Row::new(l.pick(texts::settings::HAPTIC_TEST)).trail(Trail::Switch(s.haptic_test)),
+    ];
+    let vibration = widgets::slider_card(&mut c, t, f, y, Caption::Vibrate, l.pick(texts::settings::VIBRATION_INTENSITY), s.vibration, &below);
     out.push(Hit { rect: vibration.track, action: Action::Slider(Slider::Vibration) });
-    if let Some(r) = vibration.below {
+    if let Some(&r) = vibration.below.first() {
         out.push(Hit { rect: r, action: Action::Toggle(Switch::Vibrate) });
     }
-    y = widgets::section(&mut c, t, f, vibration.bottom, l.pick(texts::settings::GENERAL));
+    if let Some(&r) = vibration.below.get(1) {
+        out.push(Hit { rect: r, action: Action::Toggle(Switch::DragVibration) });
+    }
+    if let Some(&r) = vibration.below.get(2) {
+        out.push(Hit { rect: r, action: Action::Toggle(Switch::HapticTest) });
+    }
+    let mut y = vibration.bottom;
+    if s.drag_vibration {
+        let continuity = widgets::slider_card(
+            &mut c,
+            t,
+            f,
+            y + t.m.card_gap,
+            Caption::Vibrate,
+            l.pick(texts::settings::DRAG_CONTINUITY),
+            s.drag_continuity,
+            &[],
+        );
+        out.push(Hit { rect: continuity.track, action: Action::Slider(Slider::Continuity) });
+        y = continuity.bottom;
+    }
+    if s.haptic_test {
+        let test = widgets::slider_card(
+            &mut c,
+            t,
+            f,
+            y + t.m.card_gap,
+            Caption::Vibrate,
+            l.pick(texts::settings::HAPTIC_TEST_SLIDER),
+            s.haptic_test_at,
+            &[],
+        );
+        out.push(Hit { rect: test.track, action: Action::Slider(Slider::HapticTest) });
+        y = test.bottom;
+    }
+    y = widgets::section(&mut c, t, f, y, l.pick(texts::settings::GENERAL));
     let general = widgets::list(&mut c, t, f, y, &[
         Row::new(l.pick(texts::page::LANGUAGE)).icon(BLUE, Icon::Globe).trail(Trail::Value(l.name())),
         Row::new(l.pick(texts::page::TIME_ZONE)).icon(ORANGE, Icon::Clock).trail(Trail::Value(s.zone_name())),

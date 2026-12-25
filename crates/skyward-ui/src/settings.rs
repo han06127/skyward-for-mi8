@@ -54,6 +54,15 @@ pub struct Settings {
     pub vibrate: bool,
     /// The vibration slider's place, from 0 at its left end to 1.
     pub vibration: f32,
+    /// Dragging a slider keeps the motor playing instead of tapping once
+    /// when the finger lifts.
+    pub drag_vibration: bool,
+    /// How continuous the motor is while a slider is dragged, as a slider's
+    /// place from 0 at its left end to 1 at its right. The whole travel
+    /// stands for a continuity of 0.5 to 1.
+    pub drag_continuity: f32,
+    /// Show the slider that is only for trying out the vibration.
+    pub haptic_test: bool,
     /// A computer connected over USB is offered internal storage.
     pub file_transfer: bool,
     /// A computer connected over USB gets a root shell over adb.
@@ -145,6 +154,9 @@ impl Settings {
             system_time_zone: state.system_zone.as_ref().map(|zone| zone.name.clone()),
             vibrate: state.vibrate,
             vibration: state.vibration,
+            drag_vibration: state.drag_vibration,
+            drag_continuity: state.drag_continuity,
+            haptic_test: state.haptic_test,
             file_transfer: state.file_transfer,
             adb: state.adb,
             auto_decrypt: state.auto_decrypt,
@@ -212,6 +224,11 @@ impl Settings {
         if (0.0..=1.0).contains(&self.vibration) {
             state.vibration = self.vibration;
         }
+        state.drag_vibration = self.drag_vibration;
+        if (0.0..=1.0).contains(&self.drag_continuity) {
+            state.drag_continuity = self.drag_continuity;
+        }
+        state.haptic_test = self.haptic_test;
         state.file_transfer = self.file_transfer;
         state.adb = self.adb;
         state.auto_decrypt = self.auto_decrypt;
@@ -360,6 +377,9 @@ mod tests {
             system_zone: Some(SystemZone::named("Asia/Kabul").unwrap()),
             vibrate: false,
             vibration: 0.4,
+            drag_vibration: true,
+            drag_continuity: 0.4,
+            haptic_test: true,
             file_transfer: false,
             adb: false,
             wlan_on: true,
@@ -381,6 +401,9 @@ mod tests {
         assert!(!back.follow_system_zone && back.wlan_on);
         assert!(!back.adb && !back.file_transfer, "each of the port's switches off");
         assert_eq!(back.system_zone, state.system_zone, "a zone of the system's that the pages do not list");
+        assert!(back.drag_vibration, "the long-vibration switch is kept");
+        assert!((back.drag_continuity - 0.4).abs() < 1e-5, "the slide vibration continuity is kept");
+        assert!(back.haptic_test, "the test slider's switch is kept");
     }
 
     #[test]

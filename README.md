@@ -6,11 +6,15 @@ Skyward 是一个用 Rust 从零写的 Android recovery（上游：[kirklin/skyw
 
 > **非官方移植分支构建**，不是 Skyward 官方发布；已知问题见下文。
 
-> 当前版本 **v1.3.0**（基于上游 0.6.1，内核 MTP 修复）；变更、验证和已知限制见 [RELEASE_NOTES_v1.3.0.md](RELEASE_NOTES_v1.3.0.md)。
+> 当前预发布 **v1.3.1-pre**（基于上游 0.6.1，小米8 震动支持）；变更、验证和已知限制见 [RELEASE_NOTES_v1.3.1-pre.md](RELEASE_NOTES_v1.3.1-pre.md)。上一正式版仍可下载：[v1.3.0](https://github.com/han06127/skyward-for-mi8/releases/tag/skyward-0.6.1-v1.3.0)。
 
 ## 下载
 
-最新镜像（64MB，v1.3.0，基于上游 0.6.1）：[skyward-dipper-v1.3.0-110d47a3.img](https://github.com/han06127/skyward-for-mi8/releases/download/skyward-0.6.1-v1.3.0/skyward-dipper-v1.3.0-110d47a3.img)
+最新预发布镜像（64MB，v1.3.1-pre，基于上游 0.6.1）：[skyward-dipper-v1.3.1-pre-73a9f43d.img](https://github.com/han06127/skyward-for-mi8/releases/download/skyward-0.6.1-v1.3.1-pre/skyward-dipper-v1.3.1-pre-73a9f43d.img)
+
+sha256：`73a9f43d40d1050411f24ac607974d63d3a44aef273cb21617f3098506b70a3d`
+
+上一正式版 v1.3.0：[skyward-dipper-v1.3.0-110d47a3.img](https://github.com/han06127/skyward-for-mi8/releases/download/skyward-0.6.1-v1.3.0/skyward-dipper-v1.3.0-110d47a3.img)
 
 sha256：`110d47a352285a97ea583ac698237b300ae292ddb0a6a764c439e37756b9531d`
 
@@ -19,14 +23,14 @@ sha256：`110d47a352285a97ea583ac698237b300ae292ddb0a6a764c439e37756b9531d`
 有电脑（fastboot）：
 
 ```
-fastboot flash recovery skyward-dipper-v1.3.0-110d47a3.img
+fastboot flash recovery skyward-dipper-v1.3.1-pre-73a9f43d.img
 ```
 
 已 root 的系统里（MT 终端等）：
 
 ```
 su
-dd if=/sdcard/skyward-dipper-v1.3.0-110d47a3.img of=/dev/block/by-name/recovery bs=1M
+dd if=/sdcard/skyward-dipper-v1.3.1-pre-73a9f43d.img of=/dev/block/by-name/recovery bs=1M
 sync; reboot recovery
 ```
 
@@ -59,6 +63,7 @@ sync; reboot recovery
 - **脚本安装 zip**：把原厂 `/system/bin/unzip` 换成 Skyward 自带的流式实现，`unzip -p "$ZIP" ...` 的 305 快刷包可以直接安装（`replace_commands`，dipper 默认开启）
 - **MTP/ADB**：端口被外部切走（`sys.usb.config/state` 不再是 `mtp,adb`）后自动停止并重新拉起；拔插后自动恢复、停止不再卡死
 - **v1.3.0 MTP 重做**：改用内核 `mtp.gs0`，由 TWRP MTP 服务提供存储；支持 ADB+MTP、仅 ADB、仅 MTP、全关，支持 data 未解锁、擦除前收回存储、服务崩溃自动重启
+- **v1.3.1-pre 震动支持**：为小米8 的 QPNP haptics LED（`/sys/class/leds/vibrator`）新增震动后端，触摸振动、振动强度和开关反馈可用；新增「滑动时震动」开关、滑动震动连续性滑条和调试用测试滑块；修复连续拖动时脉冲被中途截断导致的震动强弱不一
 - 设置存 `/mnt/persist/skyward`（清 data/cache 不丢）；自动解密延迟 5 秒；恢复 data 时缺 `/data/user_de` 不再失败
 
 ## 源码与构建

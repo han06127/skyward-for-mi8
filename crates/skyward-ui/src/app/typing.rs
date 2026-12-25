@@ -724,7 +724,7 @@ mod tests {
         assert!(app.touch(Touch::Up(1), &f, 40).is_empty());
         assert_eq!(app.state.confirm, half, "the knob stays under the first finger");
         app.touch(Touch::Move(0, track.x + track.w, y), &f, 50);
-        assert_eq!(app.touch(Touch::Up(0), &f, 60), vec![Effect::Reboot(Target::Bootloader)]);
+        assert_eq!(app.touch(Touch::Up(0), &f, 60), vec![Effect::Haptic, Effect::Reboot(Target::Bootloader)]);
     }
 
     #[test]

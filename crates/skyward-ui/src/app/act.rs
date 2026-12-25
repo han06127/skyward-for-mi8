@@ -51,13 +51,19 @@ impl App {
             // came up, or went off. How it was turned is kept between
             // starts.
             Action::Toggle(Switch::Wlan) => {
+                let was_vibrating = self.state.vibrate;
                 let w = self.state.wlan.as_mut().expect("the WLAN switch shows on a phone whose WLAN is brought up");
                 let on = matches!(w.power, Power::Off | Power::Failed(_));
                 *w = Wlan { power: if on { Power::Starting } else { Power::Off }, ..Wlan::default() };
                 self.state.wlan_on = on;
                 self.state.asked_join = None;
                 self.refresh();
-                return vec![Effect::Wlan(on)];
+                let mut fx = Vec::new();
+                if was_vibrating || self.state.vibrate {
+                    fx.push(Effect::Haptic);
+                }
+                fx.push(Effect::Wlan(on));
+                return fx;
             }
             // The zone the system's gave the clock stays as the one chosen,
             // where it is one the pages list.
@@ -69,10 +75,16 @@ impl App {
                 }
                 self.state.follow_system_zone.toggle();
                 self.refresh();
+                if self.state.vibrate {
+                    return vec![Effect::Haptic];
+                }
             }
             Action::Toggle(switch) => {
+                let was_vibrating = self.state.vibrate;
                 let on = match switch {
                     Switch::Vibrate => &mut self.state.vibrate,
+                    Switch::DragVibration => &mut self.state.drag_vibration,
+                    Switch::HapticTest => &mut self.state.haptic_test,
                     Switch::FileTransfer => &mut self.state.file_transfer,
                     Switch::Adb => &mut self.state.adb,
                     Switch::AutoDecrypt => &mut self.state.auto_decrypt,
@@ -89,10 +101,17 @@ impl App {
                 *on = !*on;
                 let now_on = *on;
                 self.refresh();
+                let mut fx = Vec::new();
+                if was_vibrating || self.state.vibrate {
+                    fx.push(Effect::Haptic);
+                }
                 match switch {
-                    Switch::FileTransfer => return vec![Effect::FileTransfer(now_on)],
-                    Switch::Adb => return vec![Effect::Adb(now_on)],
+                    Switch::FileTransfer => fx.push(Effect::FileTransfer(now_on)),
+                    Switch::Adb => fx.push(Effect::Adb(now_on)),
                     _ => {}
+                }
+                if !fx.is_empty() {
+                    return fx;
                 }
             }
             Action::MountToggle(i) => {

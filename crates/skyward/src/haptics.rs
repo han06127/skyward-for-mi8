@@ -5,8 +5,8 @@ use skyward_config::Strength;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::os::fd::AsRawFd;
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 // linux/input-event-codes.h
@@ -23,17 +23,29 @@ const TICKS_STRENGTH: f32 = 0.415;
 /// before taking them away brakes it.
 const TICKS_REST: Duration = Duration::from_millis(40);
 
+/// The vibration motor, played through the kernel's force-feedback events on
+/// most phones, or through a QPNP haptics LED class device on older Qualcomm
+/// phones such as the MI 8.
+pub struct Haptics {
+    motor: Motor,
+    strength: Strength,
+}
+
+enum Motor {
+    Feedback(Feedback),
+    Led(Led),
+}
+
 /// The vibration motor, played through the kernel's force-feedback
 /// events. The driver fills its queue with a made click's samples as the
 /// click is loaded, refilling it for no second play, and keeps the click
 /// playing after its samples have run out, even when told to stop, until
 /// the click is taken away. So each click is loaded as it is played, at the
 /// strength the slider gives, and taken away once it has played out.
-pub struct Haptics {
+struct Feedback {
     dev: File,
     click: Click,
     ticks: Click,
-    strength: Strength,
     /// Whether the driver is given the strength in the samples it plays.
     scale_samples: bool,
     /// The click playing, by its slot and its count, until it is taken
@@ -52,11 +64,60 @@ enum Click {
     Samples { data: Vec<i8>, rate: u32 },
 }
 
+/// The vibration motor given as a QPNP haptics LED class device, such as the
+/// MI 8's `/sys/class/leds/vibrator`. Writing how long to play to `duration`
+/// makes the driver set up its waveform, writing millivolts to `vmax_mv`
+/// sets the strength, and writing 1 to `activate` plays for that time.
+struct Led {
+    click_ms: u16,
+    /// The strength the finger last asked for, which the motor's thread
+    /// plays. The thread does the slow sysfs writes, and the pages never
+    /// wait for the driver while a finger drags the strength slider.
+    requested: Arc<(Mutex<Option<f32>>, Condvar)>,
+}
+
+/// How long the thread waits past a click before it starts the next one.
+/// Writing `vmax_mv` stops whatever is playing, so starting a click while
+/// the last one is still playing cuts it short and its strength varies;
+/// each click is played out before the next one's strength is written.
+const LED_REST: Duration = Duration::from_millis(5);
+
 impl Haptics {
+    /// Open the motor the configuration describes, whether through the
+    /// kernel's force-feedback events or a QPNP haptics LED class device.
+    pub fn open(cfg: &skyward_config::Haptics) -> Result<Haptics> {
+        let motor = match &cfg.led {
+            Some(led) => Motor::Led(Led::open(led)?),
+            None => Motor::Feedback(Feedback::open(cfg)?),
+        };
+        Ok(Haptics { motor, strength: cfg.strength })
+    }
+
+    /// One short click at the strength the slider's `position` gives, after
+    /// taking away one still playing. Gives how long it plays.
+    pub fn click(&mut self, position: f32) -> Result<Duration> {
+        let share = share(&self.strength, position);
+        match &mut self.motor {
+            Motor::Feedback(motor) => motor.start(false, share),
+            Motor::Led(motor) => motor.start(share),
+        }
+    }
+
+    /// The ticks of the screen going off, as strong as the phone's own
+    /// system plays them whatever the slider says. Gives how long they play.
+    pub fn ticks(&mut self) -> Result<Duration> {
+        match &mut self.motor {
+            Motor::Feedback(motor) => motor.start(true, TICKS_STRENGTH),
+            Motor::Led(motor) => motor.start(TICKS_STRENGTH),
+        }
+    }
+}
+
+impl Feedback {
     /// The force-feedback device and the configured click. Loading a click
     /// fills the driver's queue with what it plays, so the click is loaded
     /// only as it is played.
-    pub fn open(cfg: &skyward_config::Haptics) -> Result<Haptics> {
+    fn open(cfg: &skyward_config::Haptics) -> Result<Feedback> {
         let (path, dev) = motor()?;
         let hz = resonance(&cfg.resonance)?;
         let click = match cfg.click {
@@ -70,19 +131,7 @@ impl Haptics {
             }
         };
         let ticks = Click::Samples { data: ticks(hz), rate: TICKS_RATE };
-        Ok(Haptics { dev, click, ticks, strength: cfg.strength, scale_samples: cfg.scale_samples, playing: Arc::new(Mutex::new(None)), clicks: 0 })
-    }
-
-    /// One short click at the strength the slider's `position` gives, after
-    /// taking away one still playing. Gives how long it plays.
-    pub fn click(&mut self, position: f32) -> Result<Duration> {
-        self.start(false, share(&self.strength, position))
-    }
-
-    /// The ticks of the screen going off, as strong as the phone's own
-    /// system plays them whatever the slider says. Gives how long they play.
-    pub fn ticks(&mut self) -> Result<Duration> {
-        self.start(true, TICKS_STRENGTH)
+        Ok(Feedback { dev, click, ticks, scale_samples: cfg.scale_samples, playing: Arc::new(Mutex::new(None)), clicks: 0 })
     }
 
     /// Play the ticks, or else the click, at `share` of its full strength,
@@ -116,6 +165,70 @@ impl Haptics {
         });
         Ok(length)
     }
+}
+
+impl Led {
+    fn open(cfg: &skyward_config::LedHaptics) -> Result<Led> {
+        let dir = PathBuf::from(&cfg.path);
+        for name in ["duration", "vmax_mv", "activate"] {
+            let path = dir.join(name);
+            ensure!(path.is_file(), "{} is missing", path.display());
+        }
+        // Set the length once here: on these drivers writing duration also
+        // sets up the waveform and buffer, and would be refused while a
+        // click is still playing; a click only changes the strength and
+        // starts the motor.
+        write_number(&dir.join("duration"), u64::from(cfg.click_ms))?;
+        eprintln!(
+            "haptics {}: a QPNP haptics LED, clicks and ticks {} ms long at up to {} mV",
+            dir.display(),
+            cfg.click_ms,
+            cfg.full_mv
+        );
+        let requested: Arc<(Mutex<Option<f32>>, Condvar)> = Arc::new((Mutex::new(None), Condvar::new()));
+        let worker = requested.clone();
+        let worker_dir = dir.clone();
+        let full_mv = cfg.full_mv;
+        let click_ms = cfg.click_ms;
+        std::thread::Builder::new()
+            .name("haptics".into())
+            .spawn(move || {
+                let (lock, ready) = &*worker;
+                loop {
+                    let share = {
+                        let mut pending = lock.lock().unwrap_or_else(|e| e.into_inner());
+                        while pending.is_none() {
+                            pending = ready.wait(pending).unwrap_or_else(|e| e.into_inner());
+                        }
+                        pending.take().expect("the thread only wakes with a strength waiting")
+                    };
+                    let mv = (full_mv as f32 * share.clamp(0.0, 1.0)).round().max(1.0) as u32;
+                    if let Err(e) = write_number(&worker_dir.join("vmax_mv"), u64::from(mv)) {
+                        eprintln!("set the strength of the click: {e:#}");
+                        continue;
+                    }
+                    if let Err(e) = write_number(&worker_dir.join("activate"), 1) {
+                        eprintln!("start the click: {e:#}");
+                    }
+                    // Let this click play out before the next strength is
+                    // written: that write would stop it partway through.
+                    std::thread::sleep(Duration::from_millis(u64::from(click_ms)) + LED_REST);
+                }
+            })
+            .context("start the vibration motor's thread")?;
+        Ok(Led { click_ms: cfg.click_ms, requested })
+    }
+
+    fn start(&mut self, share: f32) -> Result<Duration> {
+        let (lock, ready) = &*self.requested;
+        *lock.lock().unwrap_or_else(|e| e.into_inner()) = Some(share);
+        ready.notify_one();
+        Ok(Duration::from_millis(u64::from(self.click_ms)))
+    }
+}
+
+fn write_number(path: &Path, value: u64) -> Result<()> {
+    fs::write(path, format!("{value}\n")).with_context(|| format!("write {}", path.display()))
 }
 
 /// Play the configured click once at the slider's `position`, or else the

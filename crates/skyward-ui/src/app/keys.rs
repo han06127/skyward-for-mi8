@@ -126,6 +126,8 @@ impl App {
                     let said = match which {
                         Slider::Brightness => texts::toast::BRIGHTNESS_KEYS,
                         Slider::Vibration => texts::toast::VIBRATION_KEYS,
+                        Slider::Continuity => texts::toast::CONTINUITY_KEYS,
+                        Slider::HapticTest => texts::toast::VIBRATION_KEYS,
                     };
                     self.say(l.pick(said), now);
                 }
@@ -627,7 +629,7 @@ mod tests {
         app.key(Key::Power, 3000);
         app.tick(3000 + SLIDE_MS * 2);
         assert_eq!(app.state.confirm, 1.0, "the knob stops at the end");
-        assert_eq!(app.key_up(Key::Power, 3000 + SLIDE_MS * 2), vec![Effect::Reboot(TARGETS[0])], "let go there, it confirms");
+        assert_eq!(app.key_up(Key::Power, 3000 + SLIDE_MS * 2), vec![Effect::Haptic, Effect::Reboot(TARGETS[0])], "let go there, it confirms");
         assert_eq!(app.state.confirm, 0.0);
         app.key(Key::Power, 6000);
         app.tick(6000 + SLIDE_MS);

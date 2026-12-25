@@ -50,6 +50,18 @@ pub struct State {
     /// How strongly the motor taps, from 0 at the slider's left end to 1
     /// at its right.
     pub vibration: f32,
+    /// Dragging a slider keeps the motor playing while the strength
+    /// changes, instead of tapping once when the finger lifts.
+    pub drag_vibration: bool,
+    /// How continuous the motor is while a slider is dragged, as a slider's
+    /// place from 0 at its left end to 1 at its right. The whole travel
+    /// stands for a continuity of 0.5 to 1.
+    pub drag_continuity: f32,
+    /// Show the slider that is only for trying out the vibration.
+    pub haptic_test: bool,
+    /// Where the vibration test slider stands, from 0 at its left end to 1
+    /// at its right. Kept for this start only.
+    pub haptic_test_at: f32,
     /// A computer connected over USB is offered internal storage.
     pub file_transfer: bool,
     /// A computer connected over USB gets a root shell over adb.
@@ -286,6 +298,10 @@ impl Default for State {
             now: 0,
             vibrate: true,
             vibration: SLIDER_START,
+            drag_vibration: false,
+            drag_continuity: 1.0,
+            haptic_test: false,
+            haptic_test_at: 0.5,
             file_transfer: true,
             adb: true,
             auto_decrypt: true,

@@ -23,6 +23,16 @@ partition = "modem"
 [partitions]
 mounted = ["dsp", "bluetooth", "persist"]
 
+# 米8 的马达由 qcom,qpnp-haptics（leds-qpnp-haptics）驱动，没有 evdev 力反馈；
+# 驱动把它注册成 LED class 设备，靠 duration/vmax_mv/activate 三个 sysfs 文件触发。
+[haptics]
+strength = { lightest = 0.1, strongest = 1.0 }
+
+[haptics.led]
+path = "/sys/class/leds/vibrator"
+click_ms = 25
+full_mv = 3100
+
 [backup]
 efs = ["modemst1", "modemst2", "fsg", "fsc", "persist"]
 

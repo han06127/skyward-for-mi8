@@ -308,12 +308,25 @@ impl App {
                     self.dirty = true;
                 }
                 Drag::Slider(which, track) => {
+                    let before = self.level(which);
                     self.set_slider(&t, which, track, x);
+                    let after = self.level(which);
+                    // The settings sliders tap at the strength the vibration
+                    // strength says, on the cadence the continuity slider
+                    // gives, without the rising tap of a place along a track.
+                    // The continuity slider itself only taps once let go.
+                    if which != Slider::Continuity && self.drag_taps(before, after) {
+                        fx.push(Effect::Haptic);
+                    }
                     self.drag = Drag::Slider(which, track);
                 }
                 Drag::Confirm { which, track, grab } => {
                     let travel = (track.w - track.h).max(1.0);
+                    let before = self.state.confirm;
                     self.state.confirm = ((x - grab - track.x) / travel).clamp(0.0, 1.0);
+                    if let Some(tap) = self.drag_tap(before, self.state.confirm) {
+                        fx.push(tap);
+                    }
                     self.repaint_confirm(&t, f, which, track);
                     self.drag = Drag::Confirm { which, track, grab };
                 }
@@ -407,13 +420,13 @@ impl App {
                     self.state.confirm = 0.0;
                     self.repaint_confirm(&t, f, which, track);
                     if done {
-                        fx.extend(self.confirmed(which, now));
+                        fx.extend(self.finish_confirm(which, now));
                     }
                 }
                 Drag::Pattern => fx.extend(self.drawn(now)),
-                // Let go, the strength slider taps the motor as strongly as
-                // it was left at.
-                Drag::Slider(Slider::Vibration, _) if self.state.vibrate => fx.push(Effect::Haptic),
+                // Let go, a slider taps the motor at the strength the
+                // vibration setting gives, whichever slider it was.
+                Drag::Slider(_, _) if self.state.vibrate => fx.push(Effect::Haptic),
                 _ => {}
             },
         }
@@ -626,7 +639,7 @@ impl App {
                 let done = self.state.confirm > SLID;
                 self.let_knob_go(which, track);
                 if done {
-                    fx.extend(self.confirmed(which, now));
+                    fx.extend(self.finish_confirm(which, now));
                 } else {
                     self.say(self.state.lang.pick(texts::toast::HOLD_POWER), now);
                 }
@@ -652,6 +665,58 @@ impl App {
         self.state.confirm = 0.0;
         self.knob = Some((which, track));
         self.dirty = true;
+    }
+
+    /// What sliding a confirm control to its end does, with the tap of the
+    /// motor it gives as it is let go, when there is something to do.
+    fn finish_confirm(&mut self, which: Confirm, now: u64) -> Vec<Effect> {
+        let mut fx = self.confirmed(which, now);
+        if self.state.vibrate && !fx.is_empty() {
+            fx.insert(0, Effect::Haptic);
+        }
+        fx
+    }
+
+    /// Whether a slider or a confirm control moving from `before` to
+    /// `after` along its track taps the motor by the sliding vibration
+    /// switch and the continuity slider. The continuity slider says how
+    /// many taps the track gives, from none up to every move; none in the
+    /// last tenth, which taps when let go.
+    fn drag_taps(&self, before: f32, after: f32) -> bool {
+        if !self.state.vibrate || !self.state.drag_vibration || after == before {
+            return false;
+        }
+        let after = after.clamp(0.0, 1.0);
+        if after >= 1.0 {
+            return false;
+        }
+        // The left half of the continuity slider's travel would give so few
+        // taps that it is not worth having: the whole travel stands for
+        // 0.5 to 1 of the continuity.
+        let mapped = 0.5 + 0.5 * self.state.drag_continuity.clamp(0.0, 1.0);
+        let level = (mapped * DRAG_STEPS as f32).round() as i32;
+        if level <= 0 {
+            return false;
+        }
+        if level < DRAG_STEPS {
+            let ticks = (level + 1) as f32;
+            let step = |p: f32| (p.clamp(0.0, 1.0) * ticks).floor() as i32;
+            let (from, to) = (step(before), step(after));
+            if from == to || to <= 0 {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// The tap of the motor for a slider or a confirm control moving from
+    /// `before` to `after` along its track, at the strength it has been
+    /// dragged to under the vibration strength setting.
+    pub(super) fn drag_tap(&self, before: f32, after: f32) -> Option<Effect> {
+        if !self.drag_taps(before, after) {
+            return None;
+        }
+        Some(Effect::HapticAt(after * self.state.vibration))
     }
 
     fn on_knob(&self, track: Rect, x: f32) -> bool {

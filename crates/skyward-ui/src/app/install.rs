@@ -450,7 +450,45 @@ mod tests {
         let y = track.centre().1 - app.top().1;
         app.touch(Touch::Down(0, track.x + track.h / 2.0, y), f, 1000);
         app.touch(Touch::Move(0, track.x + track.w, y), f, 1000);
-        app.touch(Touch::Up(0), f, 1000)
+        let mut fx = app.touch(Touch::Up(0), f, 1000);
+        // The taps of the motor are feedback; the tests here are about what
+        // the page asks for.
+        fx.retain(|e| !matches!(e, Effect::Haptic | Effect::HapticAt(_)));
+        fx
+    }
+
+    #[test]
+    fn the_flash_slider_taps_stronger_as_it_is_dragged() {
+        let (f, i) = (fonts(), info());
+        let mut app = sideloading(&f, &i);
+        app.install(Event::Checking { size: 201_326_592 }, 0);
+        let kind = ImageKind::Boot { kernel: true, ramdisk: skyward_install::Ramdisk::Recovery };
+        app.install(Event::Image { kind, size: 201_326_592, partitions: slotted(&["recovery", "boot"]) }, 0);
+        tap_at(&mut app, &f, &i, Action::FlashPartition(1), 1000);
+        tap_at(&mut app, &f, &i, Action::FlashSlots(Pick::Both), 1000);
+        app.state.vibration = 1.0;
+        app.state.drag_vibration = true;
+        app.state.drag_continuity = 0.8;
+        let track = app.frame(&f, &i).hits.iter().find(|h| h.action == Action::Confirm(Confirm::Flash)).unwrap().rect;
+        let y = track.centre().1 - app.top().1;
+        let at = |part: f32| track.x + track.h / 2.0 + (track.w - track.h) * part;
+        assert!(app.touch(Touch::Down(0, at(0.0), y), &f, 1000).is_empty());
+        let mut taps = Vec::new();
+        for k in 1..=10 {
+            let fx = app.touch(Touch::Move(0, at(k as f32 / 10.0), y), &f, 1000 + k as u64 * 50);
+            for e in fx {
+                if let Effect::HapticAt(position) = e {
+                    taps.push(position);
+                }
+            }
+        }
+        assert_eq!(taps.len(), 9, "one tap for each tenth short of the end");
+        assert!(taps.windows(2).all(|w| w[0] < w[1]), "each tap is stronger than the last");
+        assert!((taps[0] - 0.1).abs() < 1e-5 && (taps[8] - 0.9).abs() < 1e-5);
+        let fx = app.touch(Touch::Up(0), &f, 2000);
+        assert_eq!(fx[0], Effect::Haptic, "letting go at the end taps the motor");
+        assert_eq!(fx[1], Effect::Flash { partition: "boot".into(), place: FlashPlace::Slotted, pick: Pick::Both });
+        assert_eq!(app.state.install, Install::Flashing { partition: "boot".into(), stage: None });
     }
 
     #[test]
@@ -628,7 +666,7 @@ mod tests {
         let y = track.centre().1 - app.top().1;
         app.touch(Touch::Down(0, track.x + track.h / 2.0, y), &f, 1000);
         app.touch(Touch::Move(0, track.x + track.w, y), &f, 1000);
-        assert_eq!(app.touch(Touch::Up(0), &f, 1000), vec![Effect::Install]);
+        assert_eq!(app.touch(Touch::Up(0), &f, 1000), vec![Effect::Haptic, Effect::Install]);
         assert_eq!(app.state.install, Install::Updating { version: Some("OS3.0.306.0.WMACNXM".into()), stage: None, overwriting: false });
         app.key(Key::Back, 1000);
         assert_eq!(app.screen(), Screen::Installing, "an update being written keeps the page");
@@ -656,7 +694,7 @@ mod tests {
         let y = track.centre().1 - app.top().1;
         app.touch(Touch::Down(0, track.x + track.h / 2.0, y), &f, 1000);
         app.touch(Touch::Move(0, track.x + track.w, y), &f, 1000);
-        assert_eq!(app.touch(Touch::Up(0), &f, 1000), vec![Effect::Install]);
+        assert_eq!(app.touch(Touch::Up(0), &f, 1000), vec![Effect::Haptic, Effect::Install]);
         assert_eq!(app.state.install, Install::Scripting { stage: None, running: false });
         app.install(Event::Running, 1000);
         for line in ["- Flashing boot", " ", "- Done"] {

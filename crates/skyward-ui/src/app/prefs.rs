@@ -11,11 +11,21 @@ pub enum Slider {
     Brightness,
     /// How strongly the motor taps.
     Vibration,
+    /// How continuous the motor is while a slider is dragged: from only
+    /// 0.5 of the track's taps, at its left end, to every move, at its
+    /// right.
+    Continuity,
+    /// A slider that sets nothing and only tries out the vibration.
+    HapticTest,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Switch {
     Vibrate,
+    /// Dragging a slider keeps the motor playing.
+    DragVibration,
+    /// Show the slider that tries out the vibration.
+    HapticTest,
     /// Offer internal storage to a computer over USB.
     FileTransfer,
     /// Give a computer a root shell over adb.
@@ -423,6 +433,8 @@ impl App {
         match which {
             Slider::Brightness => slider_place(self.state.brightness),
             Slider::Vibration => self.state.vibration,
+            Slider::Continuity => self.state.drag_continuity,
+            Slider::HapticTest => self.state.haptic_test_at,
         }
     }
 
@@ -434,6 +446,8 @@ impl App {
         match which {
             Slider::Brightness => self.state.brightness = brightness_at(level),
             Slider::Vibration => self.state.vibration = level,
+            Slider::Continuity => self.state.drag_continuity = level,
+            Slider::HapticTest => self.state.haptic_test_at = level,
         }
         if let Some(fr) = self.frame.as_mut() {
             fr.canvas.fill_rect(track.x, track.y, track.w, track.h, t.pal.card);
@@ -458,9 +472,9 @@ mod tests {
         if y > H as f32 * 0.9 {
             scroll_to(&mut app, &f, y - H as f32 * 0.8, 0);
         }
-        assert_eq!(tap_at(&mut app, &f, &i, Action::Toggle(Switch::FileTransfer), 2000), [Effect::FileTransfer(false)]);
+        assert_eq!(tap_at(&mut app, &f, &i, Action::Toggle(Switch::FileTransfer), 2000), [Effect::Haptic, Effect::FileTransfer(false)]);
         assert!(!app.state.file_transfer);
-        assert_eq!(tap_at(&mut app, &f, &i, Action::Toggle(Switch::FileTransfer), 3000), [Effect::FileTransfer(true)]);
+        assert_eq!(tap_at(&mut app, &f, &i, Action::Toggle(Switch::FileTransfer), 3000), [Effect::Haptic, Effect::FileTransfer(true)]);
         app.file_transfer_failed(false, "无法开启文件传输", 4000);
         assert!(!app.state.file_transfer, "the switch shows how it stands");
     }
@@ -474,12 +488,12 @@ mod tests {
         if y > H as f32 * 0.9 {
             scroll_to(&mut app, &f, y - H as f32 * 0.8, 0);
         }
-        assert_eq!(tap_at(&mut app, &f, &i, Action::Toggle(Switch::Adb), 2000), [Effect::Adb(false)]);
+        assert_eq!(tap_at(&mut app, &f, &i, Action::Toggle(Switch::Adb), 2000), [Effect::Haptic, Effect::Adb(false)]);
         assert!(!app.state.adb && app.state.file_transfer, "file transfer stays as it was");
         assert!(!app.settings().adb && app.settings().file_transfer, "which is what is kept");
-        assert_eq!(tap_at(&mut app, &f, &i, Action::Toggle(Switch::FileTransfer), 3000), [Effect::FileTransfer(false)]);
+        assert_eq!(tap_at(&mut app, &f, &i, Action::Toggle(Switch::FileTransfer), 3000), [Effect::Haptic, Effect::FileTransfer(false)]);
         assert!(!app.state.adb, "and adb stays off as file transfer is turned off");
-        assert_eq!(tap_at(&mut app, &f, &i, Action::Toggle(Switch::Adb), 4000), [Effect::Adb(true)]);
+        assert_eq!(tap_at(&mut app, &f, &i, Action::Toggle(Switch::Adb), 4000), [Effect::Haptic, Effect::Adb(true)]);
         assert!(app.state.adb && !app.state.file_transfer);
     }
 
@@ -536,15 +550,15 @@ mod tests {
         let travel = track.w - track.h;
         assert!(app.touch(Touch::Down(0, track.x + track.h / 2.0 + travel * 0.25, y), &f, 0).is_empty());
         assert!((app.panel(0).unwrap() - brightness_at(0.25)).abs() < 1e-5);
-        assert!(app.touch(Touch::Move(0, track.x + track.h / 2.0 + travel * 0.75, y + 40.0), &f, 0).is_empty());
+        assert!(app.touch(Touch::Move(0, track.x + track.h / 2.0 + travel * 0.75, y + 40.0), &f, 0).is_empty(), "sliding vibration is off by default");
         assert!((app.panel(0).unwrap() - brightness_at(0.75)).abs() < 1e-5);
-        assert!(app.touch(Touch::Up(0), &f, 0).is_empty(), "the panel shows the brightness");
+        assert_eq!(app.touch(Touch::Up(0), &f, 0), vec![Effect::Haptic], "the panel shows the brightness and the finger is let go");
         assert_eq!(app.state.brightness, brightness_at(0.75));
         assert!(app.touch(Touch::Down(0, track.x, y), &f, 0).is_empty());
         assert_eq!(app.panel(0), Some(MIN_BRIGHTNESS), "the left end is the floor");
         assert!(app.touch(Touch::Move(0, track.x + track.w, y), &f, 0).is_empty());
         assert_eq!(app.panel(0), Some(1.0), "the right end is the normal maximum");
-        assert!(app.touch(Touch::Up(0), &f, 0).is_empty());
+        assert_eq!(app.touch(Touch::Up(0), &f, 0), vec![Effect::Haptic]);
     }
 
     #[test]
@@ -555,15 +569,134 @@ mod tests {
         let y = track.centre().1 - app.top().1;
         assert!(app.touch(Touch::Down(0, track.x + track.w * 0.25, y), &f, 0).is_empty());
         let x = track.x + track.h / 2.0 + (track.w - track.h) * 0.8;
-        assert!(app.touch(Touch::Move(0, x, y + 40.0), &f, 0).is_empty(), "nothing taps while the finger moves");
+        assert!(app.touch(Touch::Move(0, x, y + 40.0), &f, 0).is_empty(), "the strength slider does not tap while it is dragged");
         assert_eq!(app.touch(Touch::Up(0), &f, 0), vec![Effect::Haptic], "let go, the motor taps");
         assert!((app.state.vibration - 0.8).abs() < 1e-5);
         assert!(app.touch(Touch::Down(0, track.x - 50.0, y), &f, 0).is_empty());
         assert!(app.touch(Touch::Up(0), &f, 0).is_empty(), "touched beside the track, the slider stays");
         app.state.vibrate = false;
         app.touch(Touch::Down(0, track.x, y), &f, 0);
+        let x = track.x + track.h / 2.0 + (track.w - track.h) * 0.4;
+        assert!(app.touch(Touch::Move(0, x, y), &f, 0).is_empty(), "with touch vibration off, the motor stays still while the strength moves");
         assert!(app.touch(Touch::Up(0), &f, 0).is_empty(), "with touch vibration off, the motor stays still");
+        assert!((app.state.vibration - 0.4).abs() < 1e-5, "the strength still moves with touch vibration off");
+        app.touch(Touch::Down(0, track.x, y), &f, 0);
+        assert!(app.touch(Touch::Up(0), &f, 0).is_empty(), "with touch vibration off, the motor stays still at the left end");
         assert_eq!(app.state.vibration, 0.0, "the strength still moves, down to the slider's left end");
+    }
+
+    #[test]
+    fn sliding_vibration_follows_the_continuity_of_a_drag() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Settings, W, H, PPD);
+        let track = app.frame(&f, &i).hits.iter().find(|h| h.action == Action::Slider(Slider::Brightness)).unwrap().rect;
+        let y = track.centre().1 - app.top().1;
+        let at = |part: f32| track.x + track.h / 2.0 + (track.w - track.h) * part;
+        // Ordinary Skyward first: the switch is off, so nothing taps while dragging.
+        app.touch(Touch::Down(0, at(0.25), y), &f, 1000);
+        assert!(app.touch(Touch::Move(0, at(0.5), y), &f, 1100).is_empty(), "with sliding vibration off, a drag does not tap");
+        app.touch(Touch::Up(0), &f, 1150);
+        // Turned on at its most continuous, the motor follows every move.
+        app.state.drag_vibration = true;
+        app.state.drag_continuity = 1.0;
+        app.touch(Touch::Down(0, at(0.25), y), &f, 2000);
+        let fx = app.touch(Touch::Move(0, at(0.6), y), &f, 2100);
+        assert_eq!(fx, vec![Effect::Haptic], "the brightness taps at the strength it is set to");
+        app.touch(Touch::Up(0), &f, 2150);
+        // Sparser: a drag that stays inside one interval taps nothing.
+        app.state.drag_continuity = 0.0;
+        app.touch(Touch::Down(0, at(0.05), y), &f, 3000);
+        assert!(app.touch(Touch::Move(0, at(0.15), y), &f, 3100).is_empty(), "a shorter drag inside one interval does not tap");
+        app.touch(Touch::Up(0), &f, 3150);
+    }
+
+    #[test]
+    fn the_continuity_slider_sets_how_often_a_drag_taps() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Settings, W, H, PPD);
+        assert!(!app.state.drag_vibration);
+        assert!(
+            !app.frame(&f, &i).hits.iter().any(|h| h.action == Action::Slider(Slider::Continuity)),
+            "the continuity slider is hidden while sliding vibration is off"
+        );
+        assert!(app.drag_tap(0.15, 0.25).is_none(), "the switch off is ordinary Skyward");
+        assert_eq!(tap(&mut app, &f, &i, Action::Toggle(Switch::DragVibration)), vec![Effect::Haptic]);
+        assert!(app.state.drag_vibration);
+        assert!(
+            app.frame(&f, &i).hits.iter().any(|h| h.action == Action::Slider(Slider::Continuity)),
+            "the continuity slider shows with sliding vibration on"
+        );
+        app.state.drag_continuity = 1.0;
+        assert!(matches!(app.drag_tap(0.10, 0.11), Some(Effect::HapticAt(_))), "continuous taps on every move");
+        app.state.drag_continuity = 0.0;
+        assert!(app.drag_tap(0.14, 0.15).is_none(), "its lowest does not tap inside an interval");
+        assert!(matches!(app.drag_tap(0.14, 0.20), Some(Effect::HapticAt(_))), "and taps when one is crossed");
+        app.state.drag_continuity = 0.8;
+        assert!(app.drag_tap(0.14, 0.15).is_none(), "a finer setting still does not tap inside its shorter interval");
+        assert!(matches!(app.drag_tap(0.14, 0.20), Some(Effect::HapticAt(_))));
+        app.state.drag_continuity = 1.0;
+        assert!(matches!(app.drag_tap(0.14, 0.15), Some(Effect::HapticAt(_))), "the right end taps on every move");
+        app.state.vibrate = false;
+        assert!(app.drag_tap(0.15, 0.25).is_none(), "touch vibration off silences it");
+    }
+
+    #[test]
+    fn switches_tap_the_motor_and_the_strength_slider_follows_its_continuity() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Settings, W, H, PPD);
+        assert_eq!(tap(&mut app, &f, &i, Action::Toggle(Switch::DragVibration)), vec![Effect::Haptic], "a switch taps the motor");
+        assert!(app.state.drag_vibration, "the switch on the settings page turns sliding vibration on");
+        assert_eq!(tap(&mut app, &f, &i, Action::Toggle(Switch::Vibrate)), vec![Effect::Haptic], "turning touch vibration off still taps once");
+        assert!(!app.state.vibrate);
+        assert_eq!(tap(&mut app, &f, &i, Action::Toggle(Switch::Vibrate)), vec![Effect::Haptic], "turning it back on taps too");
+        let track = app.frame(&f, &i).hits.iter().find(|h| h.action == Action::Slider(Slider::Vibration)).unwrap().rect;
+        let y = track.centre().1 - app.top().1;
+        let at = |part: f32| track.x + track.h / 2.0 + (track.w - track.h) * part;
+        app.state.drag_continuity = 0.0;
+        app.touch(Touch::Down(0, at(0.25), y), &f, 1000);
+        assert!(app.touch(Touch::Move(0, at(0.30), y), &f, 1100).is_empty(), "at the continuity slider's lowest, a short drag inside an interval does not tap");
+        assert_eq!(app.touch(Touch::Up(0), &f, 1150), vec![Effect::Haptic], "let go, it taps at the strength set");
+        app.state.drag_continuity = 1.0;
+        app.touch(Touch::Down(0, at(0.25), y), &f, 2000);
+        assert_eq!(app.touch(Touch::Move(0, at(0.6), y), &f, 2100), vec![Effect::Haptic], "with continuity on, the strength taps at the strength it is set to");
+        assert_eq!(app.touch(Touch::Up(0), &f, 2150), vec![Effect::Haptic]);
+    }
+
+    #[test]
+    fn the_test_slider_shows_below_the_continuity_slider_with_its_switch() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Settings, W, H, PPD);
+        let test = |app: &mut App| app.frame(&f, &i).hits.iter().find(|h| h.action == Action::Slider(Slider::HapticTest)).map(|h| h.rect);
+        assert!(test(&mut app).is_none(), "the test slider starts hidden");
+        let (_, y) = spot(&mut app, &f, &i, Action::Toggle(Switch::HapticTest));
+        if y > H as f32 * 0.9 {
+            scroll_to(&mut app, &f, y - H as f32 * 0.8, 0);
+        }
+        assert_eq!(tap_at(&mut app, &f, &i, Action::Toggle(Switch::HapticTest), 1000), vec![Effect::Haptic], "the test switch taps the motor");
+        assert!(app.state.haptic_test);
+        assert!(test(&mut app).is_some(), "the test slider shows with its switch");
+        app.state.drag_vibration = true;
+        app.refresh();
+        let (cont, tr) = {
+            let fr = app.frame(&f, &i);
+            let at = |a: Action| fr.hits.iter().find(|h| h.action == a).unwrap().rect;
+            (at(Action::Slider(Slider::Continuity)), at(Action::Slider(Slider::HapticTest)))
+        };
+        assert!(tr.y > cont.y, "the test slider sits below the continuity slider");
+        let (_, y) = spot(&mut app, &f, &i, Action::Slider(Slider::HapticTest));
+        if y > H as f32 * 0.9 {
+            scroll_to(&mut app, &f, y - H as f32 * 0.8, 1000);
+        }
+        let tr = app.frame(&f, &i).hits.iter().find(|h| h.action == Action::Slider(Slider::HapticTest)).unwrap().rect;
+        let y = tr.centre().1 - app.top().1;
+        let at = |part: f32| tr.x + tr.h / 2.0 + (tr.w - tr.h) * part;
+        app.touch(Touch::Down(0, at(0.25), y), &f, 2000);
+        assert_eq!(app.touch(Touch::Move(0, at(0.6), y), &f, 2100), vec![Effect::Haptic], "the test slider taps at the strength it is set to");
+        assert_eq!(app.touch(Touch::Up(0), &f, 2150), vec![Effect::Haptic]);
+        assert!((app.state.haptic_test_at - 0.6).abs() < 1e-5);
+        assert_eq!(app.act(Action::Toggle(Switch::HapticTest), 3000), vec![Effect::Haptic]);
+        assert!(!app.state.haptic_test);
+        assert!(test(&mut app).is_none(), "turning the switch off hides the test slider again");
     }
 
     #[test]

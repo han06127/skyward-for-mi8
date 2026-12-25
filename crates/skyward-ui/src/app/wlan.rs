@@ -184,7 +184,7 @@ mod tests {
         app.refresh();
         assert!(entry(&mut app));
         assert!(app.act(Action::Open(Screen::Wlan), 0).is_empty(), "a WLAN that is off is not scanned");
-        assert_eq!(tap(&mut app, &f, &i, Action::Toggle(Switch::Wlan)), vec![Effect::Wlan(true)]);
+        assert_eq!(tap(&mut app, &f, &i, Action::Toggle(Switch::Wlan)), vec![Effect::Haptic, Effect::Wlan(true)]);
         assert_eq!(app.state.wlan.as_ref().unwrap().power, Power::Starting, "the switch moves at once");
         let nearby = vec![network("Skyward", -34, Security::Psk), network("Skyward-Open", -72, Security::Open), network("Skyward-WEP", -60, Security::Wep)];
         assert!(app.set_wlan(Wlan { power: Power::On, networks: nearby, joined: None }, 0).is_empty(), "with none joined before, none is joined by itself");
@@ -221,7 +221,7 @@ mod tests {
         assert!(!app.frame(&f, &i).hits.iter().any(|h| h.action == Action::LeaveNetwork), "leaving a network that is not kept is forgetting it");
         assert_eq!(tap(&mut app, &f, &i, Action::ForgetNetwork), vec![Effect::LeaveWlan]);
         assert_eq!(app.screen(), Screen::Wlan);
-        assert_eq!(tap(&mut app, &f, &i, Action::Toggle(Switch::Wlan)), vec![Effect::Wlan(false)]);
+        assert_eq!(tap(&mut app, &f, &i, Action::Toggle(Switch::Wlan)), vec![Effect::Haptic, Effect::Wlan(false)]);
         assert_eq!(app.state.wlan, Some(Wlan::default()));
     }
 

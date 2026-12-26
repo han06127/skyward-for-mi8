@@ -10,9 +10,9 @@ Skyward 是一个用 Rust 从零写的 Android recovery（上游：[kirklin/skyw
 
 ## 下载
 
-最新预发布镜像（64MB，v1.3.1-pre，基于上游 0.6.1）：[skyward-dipper-v1.3.1-pre-73a9f43d.img](https://github.com/han06127/skyward-for-mi8/releases/download/skyward-0.6.1-v1.3.1-pre/skyward-dipper-v1.3.1-pre-73a9f43d.img)
+最新预发布镜像（64MB，v1.3.1-pre，基于上游 0.6.1）：[skyward-dipper-v1.3.1-pre-3d78450a.img](https://github.com/han06127/skyward-for-mi8/releases/download/skyward-0.6.1-v1.3.1-pre/skyward-dipper-v1.3.1-pre-3d78450a.img)
 
-sha256：`73a9f43d40d1050411f24ac607974d63d3a44aef273cb21617f3098506b70a3d`
+sha256：`3d78450ad1974ea05034d14465bfa912f61af664b153570cb74339411cfa4114`
 
 上一正式版 v1.3.0：[skyward-dipper-v1.3.0-110d47a3.img](https://github.com/han06127/skyward-for-mi8/releases/download/skyward-0.6.1-v1.3.0/skyward-dipper-v1.3.0-110d47a3.img)
 
@@ -23,14 +23,14 @@ sha256：`110d47a352285a97ea583ac698237b300ae292ddb0a6a764c439e37756b9531d`
 有电脑（fastboot）：
 
 ```
-fastboot flash recovery skyward-dipper-v1.3.1-pre-73a9f43d.img
+fastboot flash recovery skyward-dipper-v1.3.1-pre-3d78450a.img
 ```
 
 已 root 的系统里（MT 终端等）：
 
 ```
 su
-dd if=/sdcard/skyward-dipper-v1.3.1-pre-73a9f43d.img of=/dev/block/by-name/recovery bs=1M
+dd if=/sdcard/skyward-dipper-v1.3.1-pre-3d78450a.img of=/dev/block/by-name/recovery bs=1M
 sync; reboot recovery
 ```
 

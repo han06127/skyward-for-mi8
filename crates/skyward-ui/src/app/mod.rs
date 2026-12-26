@@ -1241,11 +1241,13 @@ fn row_wide(t: &Theme, r: Rect) -> bool {
 }
 
 /// The whole pixels of the page's `canvas` a held row's `rect` covers:
-/// left, top, width and height.
+/// left, top, width and height, where those are rows and columns the canvas
+/// holds: a row only half on the screen is cropped to the part that is drawn.
 fn row_part(r: Rect, canvas: &Canvas) -> (u32, u32, u32, u32) {
-    let (x0, y0) = (r.x.floor().max(0.0) as u32, r.y.floor().max(0.0) as u32);
-    let (x1, y1) = (((r.x + r.w).ceil() as u32).min(canvas.w), ((r.y + r.h).ceil() as u32).min(canvas.h));
-    (x0, y0, x1 - x0, y1 - y0)
+    let (held, cols) = (canvas.held(), canvas.cols());
+    let (x0, y0) = (r.x.floor().max(cols.start as f32) as u32, r.y.floor().max(held.start as f32) as u32);
+    let (x1, y1) = (((r.x + r.w).ceil() as u32).min(cols.end), ((r.y + r.h).ceil() as u32).min(held.end));
+    (x0, y0, x1.saturating_sub(x0), y1.saturating_sub(y0))
 }
 
 /// The keyboard at the foot of a typing page's `frame`, and where it rests.

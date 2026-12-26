@@ -797,6 +797,47 @@ mod tests {
     }
 
     #[test]
+    fn a_switch_row_half_off_the_screen_darkens_only_the_part_that_shows() {
+        let (f, i) = (fonts(), info());
+        let t = Theme::light(W, H, PPD);
+        let mut app = App::new(Screen::Settings, W, H, PPD);
+        let mut c = Canvas::new(W, H);
+        let switches = {
+            let fr = app.frame(&f, &i);
+            fr.hits
+                .iter()
+                .filter(|h| {
+                    row_wide(&t, h.rect)
+                        && matches!(
+                            h.action,
+                            Action::Toggle(Switch::AutoDecrypt | Switch::FilesSdcard | Switch::FileTransfer | Switch::Adb)
+                        )
+                })
+                .map(|h| (h.action, h.rect))
+                .collect::<Vec<_>>()
+        };
+        let (_, row, scroll) = switches
+            .into_iter()
+            .filter_map(|(action, row)| {
+                let scroll = row.y + row.h / 2.0 - H as f32;
+                (scroll > 0.0).then_some((action, row, scroll))
+            })
+            .next()
+            .expect("a list switch below the first screen");
+        app.top_mut().1 = scroll;
+        app.refresh();
+        app.frame(&f, &i);
+        let (x, _) = row.centre();
+        let y = H as f32 - row.h * 0.25;
+        app.touch(Touch::Down(0, x, y), &f, 1000);
+        app.touch(Touch::Up(0), &f, 1000);
+        app.compose(&mut c, &f, &i, "12:00", 1000);
+        assert_eq!(app.screen(), Screen::Settings, "the page stays");
+        let (was, _) = app.row_art.as_ref().expect("the visible part of the row is held");
+        assert!(was.h < row.h as u32, "only the part the screen shows is cropped: {} of {}", was.h, row.h);
+    }
+
+    #[test]
     fn a_row_tapped_quickly_shows_held_from_the_lift_and_fades_back() {
         let (f, i) = (fonts(), info());
         let t = Theme::light(W, H, PPD);
